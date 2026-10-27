@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, parse } from "node:path";
 import { spawnSync } from "node:child_process";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
@@ -23,6 +23,8 @@ import {
 } from "../src/runtime/subagent-runtime.ts";
 import {
 	isAllowedWorkingDirectory,
+	isPathWithinRoot,
+	isWithinAllowedWorkingDirectories,
 	loadForgeSubagentSettings,
 } from "../src/config/subagents.ts";
 import type { ForgeHostSession } from "../src/host/session.ts";
@@ -186,6 +188,39 @@ test("config: allowedWorkingDirectories parses canonical paths, resolves relativ
 	}
 });
 
+test("config: allowlist roots and parent cwd cover subdirectories on segment boundaries", () => {
+	const base = realpathSync(mkdtempSync(join(tmpdir(), "cwd-subpath-")));
+	const parentDir = join(base, "parent");
+	const root = join(base, "root");
+	const nested = join(root, "a", "b");
+	const sibling = join(base, "rootx");
+	const parentChild = join(parentDir, "reports", "x");
+	const escapeLink = join(root, "escape");
+	try {
+		for (const dir of [join(parentDir, ".pi", "forge"), nested, sibling, parentChild]) mkdirSync(dir, { recursive: true });
+		symlinkSync(sibling, escapeLink, process.platform === "win32" ? "junction" : "dir");
+		writeFileSync(join(parentDir, ".pi", "forge", "subagents.json"), JSON.stringify({ allowedWorkingDirectories: [root, parse(base).root] }), "utf8");
+		const settings = loadForgeSubagentSettings(makeContext(parentDir));
+		assert.deepEqual(settings.allowedWorkingDirectories, [root]);
+		assert.ok(settings.warnings.some((w) => w.includes("filesystem root")));
+
+		assert.equal(isAllowedWorkingDirectory(settings, root, parentDir), true);
+		assert.equal(isAllowedWorkingDirectory(settings, nested, parentDir), true);
+		assert.equal(isAllowedWorkingDirectory(settings, parentChild, parentDir), true);
+		assert.equal(isAllowedWorkingDirectory(settings, sibling, parentDir), false);
+		assert.equal(isAllowedWorkingDirectory(settings, base, parentDir), false);
+		// realpath of the link is the sibling, which is outside the root
+		assert.equal(isAllowedWorkingDirectory(settings, escapeLink, parentDir), false);
+
+		assert.equal(isPathWithinRoot(join(root, "..foo"), root), true);
+		assert.equal(isPathWithinRoot(join(base, "root", "..", "rootx"), root), false);
+		assert.equal(isWithinAllowedWorkingDirectories(nested, parentDir, undefined), false);
+		assert.equal(isWithinAllowedWorkingDirectories(nested, parentDir, []), false);
+	} finally {
+		rmSync(base, { recursive: true, force: true });
+	}
+});
+
 test("config: untrusted project ignores allowedWorkingDirectories", () => {
 	const parentDir = mkdtempSync(join(tmpdir(), "cwd-test-untrusted-"));
 	const targetDir = mkdtempSync(join(tmpdir(), "cwd-test-target-"));
@@ -315,6 +350,38 @@ test("runtime.prepare: unattended mode forbids non-parent target not on allowlis
 			cwd: parentDir,
 		});
 		assert.equal(resParent.ok, true);
+
+		// Subdirectory of an allowlisted root -> accepted
+		const nestedTarget = join(allowedTargetDir, "nested", "deeper");
+		mkdirSync(nestedTarget, { recursive: true });
+		const resNested = await runtime.prepare("project:worker", "test", makeContext(parentDir), {
+			backendId: "fake-backend",
+			cwd: nestedTarget,
+		});
+		assert.equal(resNested.ok, true);
+
+		// Subdirectory of the parent cwd -> accepted
+		const parentNested = join(parentDir, "work");
+		mkdirSync(parentNested, { recursive: true });
+		const resParentNested = await runtime.prepare("project:worker", "test", makeContext(parentDir), {
+			backendId: "fake-backend",
+			cwd: parentNested,
+		});
+		assert.equal(resParentNested.ok, true);
+
+		// Name-prefix sibling of an allowlisted root -> still forbidden
+		const prefixSibling = `${allowedTargetDir}-sibling`;
+		mkdirSync(prefixSibling, { recursive: true });
+		try {
+			const resPrefix = await runtime.prepare("project:worker", "test", makeContext(parentDir), {
+				backendId: "fake-backend",
+				cwd: prefixSibling,
+			});
+			assert.equal(resPrefix.ok, false);
+			assert.ok(resPrefix.diagnostics.some((d) => d.code === "host.cwd-forbidden"));
+		} finally {
+			rmSync(prefixSibling, { recursive: true, force: true });
+		}
 	} finally {
 		await runtime.dispose();
 		rmSync(parentDir, { recursive: true, force: true });

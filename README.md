@@ -302,8 +302,8 @@ remain billable even when cleanup fails.
 ### Target working directory (`--cwd`)
 
 - **Interactive verification**: In CLI runs, the target working directory is displayed and bound to the interactive human approval dialog before execution.
-- **External unattended access**: When subagents are invoked in unattended mode (`allowAgentInvocationWithoutApproval: true`), targeting an external directory requires exact canonical path authorization in `allowedWorkingDirectories` in the trusted parent `.pi/forge/subagents.json`.
-- **Allowlist precedence**: Project `allowedWorkingDirectories` replaces the global list; `[]` revokes external targets. Relative project paths are resolved from the parent cwd, global paths from the global Forge config directory. This is an explicit exact-directory list, not a recursive filesystem grant.
+- **External unattended access**: When subagents are invoked in unattended mode (`allowAgentInvocationWithoutApproval: true`), targeting an external directory must be the parent cwd or lie inside a directory listed in `allowedWorkingDirectories` in the trusted parent `.pi/forge/subagents.json`.
+- **Allowlist precedence**: Project `allowedWorkingDirectories` replaces the global list; `[]` revokes external targets. Relative project paths are resolved from the parent cwd, global paths from the global Forge config directory. Each entry (and the parent cwd) covers itself and all of its subdirectories, matched by canonical realpath on path-segment boundaries, so a symlink that points outside an allowed root is not covered. Filesystem roots such as `/` are ignored with a warning.
 - **Isolation**: Subagent runs targeting an external working directory use parent Forge profiles and delegation authorization; target directory `.pi/forge/` profiles, local extensions, skills and context files are **not** auto-loaded by the child. Native SDK project settings may still be read from the target; these do not grant additional Forge delegation permissions.
 
 ### Background tasks and usage accounting

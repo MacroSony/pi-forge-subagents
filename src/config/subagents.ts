@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { homedir } from "node:os";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
@@ -170,9 +170,31 @@ export function isAllowedWorkingDirectory(
 	} catch {
 		canonicalParent = resolve(parentCwd);
 	}
-	if (canonicalTarget === canonicalParent) return true;
-	const allowlist = settings.allowedWorkingDirectories ?? [];
-	return allowlist.includes(canonicalTarget);
+	return isWithinAllowedWorkingDirectories(canonicalTarget, canonicalParent, settings.allowedWorkingDirectories);
+}
+
+/**
+ * True when canonical `target` is `root` or a descendant of it. Matching is by
+ * path segment (`/a/foo` does not cover `/a/foobar`). Callers pass realpaths, so
+ * a symlink inside an allowed root that points elsewhere resolves outside it.
+ */
+export function isPathWithinRoot(target: string, root: string): boolean {
+	const rel = relative(root, target);
+	return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+/**
+ * Unattended target authorization: the parent cwd and every allowlisted root
+ * cover themselves and all of their subdirectories. A subdirectory is never a
+ * wider workspace than its root, so the grant stays monotone.
+ */
+export function isWithinAllowedWorkingDirectories(
+	canonicalTarget: string,
+	canonicalParent: string,
+	allowlist: readonly string[] | undefined,
+): boolean {
+	if (isPathWithinRoot(canonicalTarget, canonicalParent)) return true;
+	return (allowlist ?? []).some((root) => isPathWithinRoot(canonicalTarget, root));
 }
 
 function profileSettingsKey(settings: ForgeSubagentSettings, profileId: string): string | undefined {
@@ -293,6 +315,10 @@ function applySection(raw: Record<string, unknown>, source: "project" | "global"
 					const stat = statSync(canonical);
 					if (!stat.isDirectory()) {
 						settings.warnings.push(`pi-forge-subagents: ${source} allowedWorkingDirectories entry "${item}" is not a directory; ignored.`);
+						continue;
+					}
+					if (parse(canonical).root === canonical) {
+						settings.warnings.push(`pi-forge-subagents: ${source} allowedWorkingDirectories entry "${item}" is a filesystem root, which would allow every directory; ignored.`);
 						continue;
 					}
 					if (!validDirs.includes(canonical)) {

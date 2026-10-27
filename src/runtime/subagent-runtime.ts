@@ -57,6 +57,7 @@ import {
 	MIN_SUBAGENT_TIMEOUT_MS,
 	canonicalDelegationProfileId,
 	isValidSubagentTimeoutMs,
+	isWithinAllowedWorkingDirectories,
 	loadForgeSubagentSettings,
 	profileAuthorizationHint,
 	resolveSubagentProfilePolicy,
@@ -511,8 +512,7 @@ export function createForgeSubagentRuntime(
 			}
 		}
 
-		const isParentCwd = canonicalTargetCwd === canonicalParentCwd;
-		const isAllowed = isParentCwd || (settings.allowedWorkingDirectories?.includes(canonicalTargetCwd) ?? false);
+		const isAllowed = isWithinAllowedWorkingDirectories(canonicalTargetCwd, canonicalParentCwd, settings.allowedWorkingDirectories);
 		const isUnattended = run?.unattended ?? Boolean(settings.allowAgentInvocationWithoutApproval);
 
 		if (isUnattended && !isAllowed) {
@@ -786,8 +786,8 @@ export function createForgeSubagentRuntime(
 		if (!policy.enabled) throw new Error(`Agent profile "${record.profileId}" is no longer enabled.`);
 		if (record.unattended && record.requiresModelOverridePermission && policy.allowAgentModelOverrides !== true) throw new Error("Unattended model/thinking overrides were revoked before execution.");
 		if (record.unattended && !settings.allowAgentInvocationWithoutApproval) throw new Error("Unattended approval was revoked before execution.");
-		if (record.unattended && record.canonicalTargetCwd !== canonicalPath(ctx.cwd)
-			&& !(settings.allowedWorkingDirectories?.includes(record.canonicalTargetCwd) ?? false)) {
+		if (record.unattended
+			&& !isWithinAllowedWorkingDirectories(record.canonicalTargetCwd, canonicalPath(ctx.cwd), settings.allowedWorkingDirectories)) {
 			throw new Error(`Target working directory "${record.canonicalTargetCwd}" is no longer allowed.`);
 		}
 		const diagnostics = validateAgentProfileSnapshot(snapshot);

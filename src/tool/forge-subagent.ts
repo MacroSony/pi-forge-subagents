@@ -21,7 +21,7 @@ const MAX_PROGRESS_ITEMS = 100;
 const MAX_RENDER_PROGRESS_LINES = 8;
 
 const ForgeSubagentParameters = Type.Object({
-	cwd: Type.Optional(Type.String({ minLength: 1, description: "Target working directory. Unattended external targets require the parent allowedWorkingDirectories allowlist." })),
+	cwd: Type.Optional(Type.String({ minLength: 1, description: "Target working directory. Unattended targets must be inside the parent cwd or an allowedWorkingDirectories root (subdirectories included)." })),
 	keepContext: Type.Optional(Type.Boolean({ description: "Retain the complete in-process child context until explicit release or parent session shutdown." })),
 	continueId: Type.Optional(Type.String({ minLength: 1, description: "Continue an in-process child from this parent session. Profile, model, tools and cwd must remain unchanged." })),
 	background: Type.Optional(Type.Boolean({ description: "Return after approved launch; use forge_subagent_task status/result/cancel. Parent session shutdown cancels the task." })),
