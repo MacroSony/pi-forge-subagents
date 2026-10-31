@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.6 - 2026-10-31
 
 - Unattended target working directories now include subdirectories: the parent cwd and each `allowedWorkingDirectories` entry cover themselves and everything beneath them, so new folders inside an allowed project or workspace no longer need separate entries. Matching uses canonical realpaths on path-segment boundaries (`/a/foo` does not cover `/a/foobar`; a symlink pointing outside a root resolves outside it). Preparation, post-approval recheck and background result gating share the same rule. Filesystem-root entries such as `/` are ignored with a warning. A subdirectory is never a wider bubblewrap workspace than its root.
 
