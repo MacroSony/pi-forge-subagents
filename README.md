@@ -11,7 +11,7 @@ preparation artifacts out. It never imports main-package internals.
 ## Compatibility and release validation
 
 Requires **Forge ^0.5.13** and **pi-subagent-runtime ^0.1.0-beta.5**.
-Both dependency floors must be published before this package is. Features under the changelog's
+Both dependency floors are published. Features under the changelog's
 Unreleased heading are source changes, not a claim that npm has been updated.
 
 Pi SDK packages and TypeBox are optional wildcard host peers, not bundled

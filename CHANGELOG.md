@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.6 - Unreleased
+## 0.5.6 - 2026-11-21
 
 - Support Pi 1.6. Development SDKs move from Pi 1.0.2 to 1.6.0, and the packed real-host/real-child gate adds Pi 1.5.0 next to 0.87.0 and 1.0.4. The read-only task view copies Pi 1.6's read-only `render()` lines before appending to them.
 - Require Forge ^0.5.13 (Pi 1.6 peers). Forge before 0.5.11 imports TypeBox from `@earendil-works/pi-ai`, which Pi 1.5 removed, so direct SDK consumers failed to load it; 0.5.12 still declares Pi peers below 1.6.
