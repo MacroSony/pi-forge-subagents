@@ -25,6 +25,19 @@ const exactVersion = (label, value) => {
 };
 const piVersion = exactVersion("PI_TEST_VERSION", process.env.PI_TEST_VERSION ?? selfManifest.devDependencies?.["@earendil-works/pi-coding-agent"]);
 const typeboxVersion = exactVersion("TYPEBOX_TEST_VERSION", process.env.TYPEBOX_TEST_VERSION ?? selfManifest.devDependencies?.typebox);
+// Opt-in coherent fixture (PI_TEST_COHERENT_UPSTREAM=1, set by the CI host lanes).
+// Pi 1.0.x-1.1.x declare caret ranges on their own upstream packages, which now
+// resolve to newer, incompatible releases (e.g. pi-codemode without
+// MCP_TYPESCRIPT_PREAMBLE) independently of this package. Without the flag,
+// consumers keep normal npm resolution; the ordinary dev-SDK job is the
+// unconstrained-consumer gate. Mirrors the main Forge packed check.
+const UPSTREAM_PACKAGES = ["@earendil-works/pi-codemode", "@earendil-works/pi-mcp", "@earendil-works/pi-telemetry", "@earendil-works/chord"];
+const coherentUpstream = process.env.PI_TEST_COHERENT_UPSTREAM === "1" && piVersion.startsWith("1.");
+const upstreamPins = coherentUpstream ? UPSTREAM_PACKAGES.map((pkg) => `${pkg}@${piVersion}`) : [];
+console.log(`Upstream codemode/MCP/telemetry/chord: ${coherentUpstream
+	? `pinned to ${piVersion} (PI_TEST_COHERENT_UPSTREAM=1 coherent fixture)`
+	: "unconstrained (normal npm resolution)"}`);
+
 const mainRoot = process.env.PI_FORGE_ROOT;
 const npmCli = process.env.npm_execpath;
 const npm = npmCli ? process.execPath : process.platform === "win32" ? "npm.cmd" : "npm";
@@ -256,7 +269,7 @@ try {
 			`@earendil-works/pi-ai@${piVersion}`,
 			`@earendil-works/pi-agent-core@${piVersion}`,
 			`@earendil-works/pi-tui@${piVersion}`,
-			`typebox@${typeboxVersion}`,
+			`typebox@${typeboxVersion}`, ...upstreamPins,
 			"--no-audit", "--no-fund", "--ignore-scripts"], { cwd: consumer });
 		const installed = (name) => JSON.parse(readFileSync(join(consumer, "node_modules", ...name.split("/"), "package.json"), "utf8")).version;
 		for (const name of ["@earendil-works/pi-coding-agent", "@earendil-works/pi-ai", "@earendil-works/pi-agent-core", "@earendil-works/pi-tui"]) {

@@ -49,7 +49,8 @@ export class ReadOnlySubagentView implements Component {
 		const height = Math.max(1, Math.floor(this.height()) - 2);
 		const rows = Math.max(0, height - 2);
 		const text = this.detailText ?? this.view.summary;
-		const body = new Text(plain(text), 0, 0).render(Math.max(1, width));
+		// Pi 1.6 components return read-only (possibly cached) line arrays; copy before appending.
+		const body = [...new Text(plain(text), 0, 0).render(Math.max(1, width))];
 		if (this.detailText === undefined && this.view.tasks?.length) {
 			body.push("", truncateToWidth("Tasks (Enter: read-only details):", width));
 			let selectedRow = body.length;
