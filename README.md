@@ -11,7 +11,7 @@ preparation artifacts out. It never imports main-package internals.
 ## Compatibility and release validation
 
 Requires **Forge ^0.5.13** and **pi-subagent-runtime ^0.1.0-beta.5**.
-Both dependency floors are published. Features under the changelog's
+Both dependency floors must be published before this package is. Features under the changelog's
 Unreleased heading are source changes, not a claim that npm has been updated.
 
 Pi SDK packages and TypeBox are optional wildcard host peers, not bundled
@@ -56,7 +56,8 @@ wakes, busy steering/tool ordering, human/per-run opt-outs, read-only pending
 usage, complete task IDs, two-model grouping and native/Forge receipt totals.
 Hosts with codemode also exercise actual child executions through its wrapper;
 older hosts verify direct receipt degradation. The compatibility CI matrix
-runs packed consumers on Pi 0.87.0 and 1.0.4. These offline fixtures do not
+runs packed consumers on Pi 0.87.0, 1.0.4 and 1.5.0, pinning each 1.x host's
+own upstream packages to the same version (`PI_TEST_COHERENT_UPSTREAM=1`). These offline fixtures do not
 certify live-provider billing or that remote CI has run.
 
 ### Nested usage
@@ -272,12 +273,15 @@ the human subagent command interface.
 
 Model tools expose the same options as `model`, `thinkingLevel`, `cwd`, `keepContext`, `continueId`, and
 `background` on `forge_subagent`. `forge_subagent` also accepts a per-run
-`timeoutMs` (1000–3600000): omitted uses the profile's configured timeout, and
-a value applies to that run only (each `continueId` turn picks its own). It
-needs no extra opt-in; the configured timeout stays the default. Timeouts are
-a best-effort host abort; a timed-out result starts with an explicit
-"Subagent timed out after N ms" line before any partial output, in both the
-foreground result and `forge_subagent_task` `result`. Background model calls also accept
+`timeoutMs` (1000–3600000): omitted uses the profile's configured timeout. It
+needs no extra opt-in; the configured timeout stays the default. A child
+retained with `keepContext` keeps the timeout of its first run: omit `timeoutMs`
+when continuing (a different value is rejected; start a new child instead).
+Timeouts are a best-effort host abort; a timed-out result starts with an
+explicit "Subagent timed out after N ms" line, in both the foreground result and
+`forge_subagent_task` `result`. Partial output follows only when the backend
+returned some; the built-in runtime currently returns usage but no text on a
+timeout. Background model calls also accept
 `notifyOnComplete: false` to opt one run out of completion notifications
 (they are only sent when the human enabled the opt-in); `true` cannot override
 the human master switch. Foreground calls never notify.

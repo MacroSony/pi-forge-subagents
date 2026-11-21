@@ -39,7 +39,7 @@ test("forge_subagent forwards a per-run timeoutMs, defaults to the profile timeo
 		assert.equal(tool.parameters.properties.timeoutMs.maximum, 3_600_000);
 
 		await invoke({});
-		assert.equal(runs.at(-1).timeoutMs, 900_000, "omitted timeoutMs uses the profile timeout");
+		assert.equal(runs.at(-1).timeoutMs, undefined, "omitted timeoutMs lets the runtime pick the retained-child or profile timeout");
 
 		const result = await invoke({ timeoutMs: 2_700_000 });
 		assert.equal(runs.at(-1).timeoutMs, 2_700_000, "an explicit timeoutMs overrides the profile timeout");

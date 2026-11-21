@@ -213,6 +213,8 @@ interface RetainedContinuationRecord {
 	initialSystemPrompt: string;
 	model: { provider: string; id: string };
 	thinkingLevel: string;
+	/** Timeout sealed by the child's first run; runtime beta.5 binds continuations to it. */
+	timeoutMs: number;
 }
 
 interface PreparedRecord {
@@ -234,6 +236,7 @@ interface PreparedRecord {
 	requiresModelOverridePermission: boolean;
 	policyBackendId: string;
 	policyTimeoutMs: number;
+	timeoutMs: number;
 	promptStackFingerprint: string | null;
 }
 
@@ -462,11 +465,19 @@ export function createForgeSubagentRuntime(
 				diagnostics: [error("host.profile-disabled", `Agent profile "${profileId}" is not enabled for subagent delegation in subagents.json.${hint ? ` ${hint}` : ""}`)],
 			};
 		}
-		const timeoutMs = run?.timeoutMs ?? policy.timeout.milliseconds;
+		// A retained child keeps its first run's timeout: the runtime binds continuations to the
+		// whole execution intent, limits included, so a different value cannot continue it.
+		const timeoutMs = run?.timeoutMs ?? retained?.timeoutMs ?? policy.timeout.milliseconds;
 		if (!isValidSubagentTimeoutMs(timeoutMs)) {
 			return {
 				ok: false,
 				diagnostics: [error("host.timeout", `Subagent timeout must be an integer from ${MIN_SUBAGENT_TIMEOUT_MS} to ${MAX_SUBAGENT_TIMEOUT_MS} milliseconds.`)],
+			};
+		}
+		if (retained && timeoutMs !== retained.timeoutMs) {
+			return {
+				ok: false,
+				diagnostics: [error("continuation.timeout", `Continuation timeout changed: this retained child keeps the ${retained.timeoutMs} ms timeout of its first run. Omit timeoutMs to reuse it, or prepare a new child.`)],
 			};
 		}
 
@@ -753,6 +764,7 @@ export function createForgeSubagentRuntime(
 			requiresModelOverridePermission,
 			policyBackendId: policy.backend.id,
 			policyTimeoutMs: policy.timeout.milliseconds,
+			timeoutMs,
 			promptStackFingerprint: snapshot.promptStackFingerprint,
 		});
 		return {
@@ -875,6 +887,7 @@ export function createForgeSubagentRuntime(
 						initialSystemPrompt: prior?.initialSystemPrompt ?? record.initialSystemPrompt,
 						model: prior?.model ?? structuredClone(record.model),
 						thinkingLevel: prior?.thinkingLevel ?? record.thinkingLevel,
+						timeoutMs: prior?.timeoutMs ?? record.timeoutMs,
 					});
 				}
 				return response;

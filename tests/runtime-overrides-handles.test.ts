@@ -312,3 +312,59 @@ test("real SDK strict overrides and retained child public mapping, ownership, se
 		} finally { await reload.dispose(); }
 	} finally { await runtime.dispose(); f.ctx.modelRegistry.unregisterProvider(PROVIDER); f.cleanup(); }
 });
+
+test("a retained real in-process child keeps its first run's timeout across continuations", async () => {
+	const f = fixture("pi-inprocess");
+	const faux = createFauxCore({ api: "forge-timeout-continuation-api", provider: PROVIDER, models: [{ id: "base", reasoning: true }] });
+	faux.setResponses(Array.from({ length: 8 }, (_, i) => () => fauxAssistantMessage(`turn ${i + 1}`)));
+	const modelRuntime = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null, allowModelNetwork: false });
+	modelRuntime.registerProvider(PROVIDER, {
+		api: "forge-timeout-continuation-api", baseUrl: "https://fixture.invalid", apiKey: "fixture",
+		streamSimple: (m, context, options) => faux.streamSimple(m, context, options),
+		models: [{ id: "base", name: "base", reasoning: true, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 32000, maxTokens: 4000 }],
+	});
+	f.ctx.modelRegistry = new ModelRegistry(modelRuntime);
+	const runtime = createForgeSubagentRuntime(() => f.session);
+	const limit = (prepared: ForgeSubagentPreparedRun) => (prepared.plan as any).limits.timeoutMs.value;
+	try {
+		// Explicit first-run timeout, different from the profile default.
+		const first = ready(await runtime.prepare("worker", task, f.ctx, { keepContext: true, timeoutMs: 30_000 }));
+		assert.equal(limit(first), 30_000);
+		const firstResponse = await runtime.execute(first, f.ctx);
+		assert.equal(firstResponse.status, "completed", JSON.stringify(firstResponse));
+		const id = firstResponse.continuationId!;
+
+		// Omitted on continuation: reuse 30 s instead of falling back to the profile default,
+		// which the runtime would reject as a changed continuation binding.
+		const second = ready(await runtime.prepare("worker", task, f.ctx, { continueId: id }));
+		assert.equal(limit(second), 30_000);
+		const secondResponse = await runtime.execute(second, f.ctx);
+		assert.equal(secondResponse.status, "completed", JSON.stringify(secondResponse));
+		assert.equal(secondResponse.continuationId, id);
+
+		const changed = await runtime.prepare("worker", task, f.ctx, { continueId: id, timeoutMs: 60_000 });
+		assert.equal(changed.ok, false);
+		if (!changed.ok) assert.match(JSON.stringify(changed.diagnostics), /continuation\.timeout.*30000 ms/);
+
+		const same = ready(await runtime.prepare("worker", task, f.ctx, { continueId: id, timeoutMs: 30_000 }));
+		assert.equal((await runtime.execute(same, f.ctx)).status, "completed");
+		await runtime.releaseContinuation!(id, f.ctx);
+
+		// A child started on the profile default keeps the default (whatever the resolved default is).
+		const plainPlan = ready(await runtime.prepare("worker", task, f.ctx, { keepContext: true }));
+		const profileDefault = limit(plainPlan);
+		assert.notEqual(profileDefault, 45_000);
+		const plain = await runtime.execute(plainPlan, f.ctx);
+		const plainId = plain.continuationId!;
+		const raised = await runtime.prepare("worker", task, f.ctx, { continueId: plainId, timeoutMs: 45_000 });
+		assert.equal(raised.ok, false);
+		const kept = ready(await runtime.prepare("worker", task, f.ctx, { continueId: plainId }));
+		assert.equal(limit(kept), profileDefault);
+		assert.equal((await runtime.execute(kept, f.ctx)).status, "completed");
+		await runtime.releaseContinuation!(plainId, f.ctx);
+	} finally {
+		await runtime.dispose();
+		modelRuntime.unregisterProvider(PROVIDER);
+		f.cleanup();
+	}
+});

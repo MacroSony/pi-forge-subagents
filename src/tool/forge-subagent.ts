@@ -32,7 +32,7 @@ const ForgeSubagentParameters = Type.Object({
 	backend: Type.Optional(Type.String({ minLength: 1, description: "Backend ID to execute through (interactive runs only)." })),
 	model: Type.Optional(Type.String({ minLength: 1, description: "Per-run provider/id. Unattended use requires allowAgentModelOverrides; omitted uses profile defaults or retained child settings. Unsupported models fail without fallback." })),
 	thinkingLevel: Type.Optional(Type.Union([Type.Literal("off"), Type.Literal("minimal"), Type.Literal("low"), Type.Literal("medium"), Type.Literal("high"), Type.Literal("xhigh"), Type.Literal("max")], { description: "Per-run thinking level. Same opt-in as model; unsupported levels fail rather than clamp. Retained children cannot change model or thinking." })),
-	timeoutMs: Type.Optional(Type.Integer({ minimum: MIN_SUBAGENT_TIMEOUT_MS, maximum: MAX_SUBAGENT_TIMEOUT_MS, description: `Per-run timeout in milliseconds (${MIN_SUBAGENT_TIMEOUT_MS}-${MAX_SUBAGENT_TIMEOUT_MS}, e.g. 1800000 = 30 min). Omitted uses the profile's configured timeout (see forge_subagent_profiles). Applies to this run only, including each continueId turn. Best-effort host abort; a timed-out run returns any partial output marked as timed out.` })),
+	timeoutMs: Type.Optional(Type.Integer({ minimum: MIN_SUBAGENT_TIMEOUT_MS, maximum: MAX_SUBAGENT_TIMEOUT_MS, description: `Per-run timeout in milliseconds (${MIN_SUBAGENT_TIMEOUT_MS}-${MAX_SUBAGENT_TIMEOUT_MS}, e.g. 1800000 = 30 min). Omitted uses the profile's configured timeout (see forge_subagent_profiles). A child retained with keepContext keeps the timeout of its first run: omit timeoutMs when continuing (a different value is rejected; start a new child instead). Best-effort host abort; a timed-out result says so explicitly, and includes partial output only if the backend returned any.` })),
 });
 
 export type ForgeSubagentModelOverride = { provider: string; id: string };
@@ -267,7 +267,8 @@ export function registerForgeSubagentTool(
 				try {
 					const preparation = await runtime.prepare(canonicalProfileId, params.task, ctx, {
 						backendId: policy.backend.id,
-						timeoutMs: params.timeoutMs ?? policy.timeout.milliseconds,
+						// Omitted: the runtime uses a retained child's timeout, else the profile timeout.
+						...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
 						unattended: !approvalRequired,
 						...(params.cwd !== undefined ? { cwd: params.cwd } : {}),
 						...(params.continueId ? { continueId: params.continueId } : {}),
