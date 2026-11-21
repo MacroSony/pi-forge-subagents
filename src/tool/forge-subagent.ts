@@ -5,8 +5,9 @@ import { Type } from "typebox";
 import type { AgentResponse, SubagentDiagnostic } from "../contract/index.ts";
 import type { ForgeSubagentPreparedRun, ForgeSubagentRuntime, SubagentBackendExecutionUpdate } from "../runtime/subagent-runtime.ts";
 import { mapForgeSubagentResponseUsage } from "./forge-subagent-usage.ts";
+import { timedOutNote } from "./timeout-note.ts";
 import type { ForgeNestedUsage } from "@zihanw/pi-forge/subagent";
-import { canonicalDelegationProfileId, loadForgeSubagentSettings, profileAuthorizationHint, resolveSubagentProfilePolicy } from "../config/subagents.ts";
+import { canonicalDelegationProfileId, isValidSubagentTimeoutMs, loadForgeSubagentSettings, MAX_SUBAGENT_TIMEOUT_MS, MIN_SUBAGENT_TIMEOUT_MS, profileAuthorizationHint, resolveSubagentProfilePolicy } from "../config/subagents.ts";
 import type { ForgeHostSession } from "../host/session.ts";
 import { backgroundTasksFor } from "../runtime/background-tasks.ts";
 import { withSubagentDialog } from "../ui/dialog-gate.ts";
@@ -31,6 +32,7 @@ const ForgeSubagentParameters = Type.Object({
 	backend: Type.Optional(Type.String({ minLength: 1, description: "Backend ID to execute through (interactive runs only)." })),
 	model: Type.Optional(Type.String({ minLength: 1, description: "Per-run provider/id. Unattended use requires allowAgentModelOverrides; omitted uses profile defaults or retained child settings. Unsupported models fail without fallback." })),
 	thinkingLevel: Type.Optional(Type.Union([Type.Literal("off"), Type.Literal("minimal"), Type.Literal("low"), Type.Literal("medium"), Type.Literal("high"), Type.Literal("xhigh"), Type.Literal("max")], { description: "Per-run thinking level. Same opt-in as model; unsupported levels fail rather than clamp. Retained children cannot change model or thinking." })),
+	timeoutMs: Type.Optional(Type.Integer({ minimum: MIN_SUBAGENT_TIMEOUT_MS, maximum: MAX_SUBAGENT_TIMEOUT_MS, description: `Per-run timeout in milliseconds (${MIN_SUBAGENT_TIMEOUT_MS}-${MAX_SUBAGENT_TIMEOUT_MS}, e.g. 1800000 = 30 min). Omitted uses the profile's configured timeout (see forge_subagent_profiles). Applies to this run only, including each continueId turn. Best-effort host abort; a timed-out run returns any partial output marked as timed out.` })),
 });
 
 export type ForgeSubagentModelOverride = { provider: string; id: string };
@@ -69,7 +71,7 @@ export interface ForgeSubagentToolDetails {
 	response?: AgentResponse;
 	execution?: SubagentExecutionDisplay;
 	/** Explicit call choices are requested until preparation resolves selection. */
-	requested?: { model?: string; thinkingLevel?: string };
+	requested?: { model?: string; thinkingLevel?: string; timeoutMs?: number };
 	runId?: string;
 	background?: boolean;
 	cwd?: string;
@@ -114,6 +116,7 @@ export function renderApprovalSummary(prepared: ForgeSubagentPreparedRun, task: 
 		`Backend: ${plan.backendId}`,
 		`Model: ${plan.model.provider}/${plan.model.id}`,
 		`Thinking: ${plan.thinkingLevel}`,
+		...(plan.limits?.timeoutMs ? [`Timeout: ${plan.limits.timeoutMs.value} ms (${plan.limits.timeoutMs.enforcement})`] : []),
 		`Prompt stack: ${plan.profile.promptStackId ?? "(none)"}`,
 		`System prompt chars: ${plan.systemPrompt.length}`,
 		`Messages: ${plan.messages.length}`,
@@ -186,9 +189,10 @@ export function registerForgeSubagentTool(
 					approval: { required: approvalRequired, approved: false, viewedFullPrompt: false, source: approvalRequired ? "none" : "trusted-project-config" },
 					diagnostics: configDiagnostics,
 					progress: [],
-					...((params.model !== undefined || params.thinkingLevel !== undefined) ? { requested: {
+					...((params.model !== undefined || params.thinkingLevel !== undefined || params.timeoutMs !== undefined) ? { requested: {
 						...(params.model !== undefined ? { model: params.model } : {}),
 						...(params.thinkingLevel !== undefined ? { thinkingLevel: params.thinkingLevel } : {}),
+						...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
 					} } : {}),
 				};
 
@@ -206,6 +210,9 @@ export function registerForgeSubagentTool(
 
 				if (params.thinkingLevel !== undefined && !isForgeThinkingLevel(params.thinkingLevel)) {
 					return { content: toolContent(`Invalid thinkingLevel. Use one of: ${FORGE_THINKING_LEVELS.join(", ")}.`), details: { ...baseDetails, status: "failed" } };
+				}
+				if (params.timeoutMs !== undefined && !isValidSubagentTimeoutMs(params.timeoutMs)) {
+					return { content: toolContent(`Invalid timeoutMs: use an integer from ${MIN_SUBAGENT_TIMEOUT_MS} to ${MAX_SUBAGENT_TIMEOUT_MS} milliseconds.`), details: { ...baseDetails, status: "failed" } };
 				}
 
 				const session = options.sessionProvider();
@@ -260,7 +267,7 @@ export function registerForgeSubagentTool(
 				try {
 					const preparation = await runtime.prepare(canonicalProfileId, params.task, ctx, {
 						backendId: policy.backend.id,
-						timeoutMs: policy.timeout.milliseconds,
+						timeoutMs: params.timeoutMs ?? policy.timeout.milliseconds,
 						unattended: !approvalRequired,
 						...(params.cwd !== undefined ? { cwd: params.cwd } : {}),
 						...(params.continueId ? { continueId: params.continueId } : {}),
@@ -364,8 +371,9 @@ export function registerForgeSubagentTool(
 					const outputText = response.status === "failed"
 						? `Subagent failed: ${JSON.stringify(response.error ?? {})}`
 						: response.output?.text ?? `(no output; final status: ${response.status})`;
+					const timeoutNote = timedOutNote(response);
 					return {
-						content: toolContent([outputText, ...notes].join("\n\n")),
+						content: toolContent([...(timeoutNote ? [timeoutNote] : []), outputText, ...notes].join("\n\n")),
 						details: finalDetails,
 						...(mappedUsage.native ? { usage: mappedUsage.native } : {}),
 					};

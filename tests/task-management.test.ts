@@ -202,3 +202,23 @@ test("forge_subagent_task exposes contexts and task-id release without leaking o
 	assert.equal((await call({ action: "release" })).details.status, "failed");
 	assert.deepEqual(h.released, ["c2", "c1"]);
 });
+
+test("forge_subagent_task result marks a timed-out background run before its partial output", async () => {
+	const h = harness();
+	const ctx = ctxFor({ sessionId: "session-timeout" });
+	let tool: any;
+	registerForgeSubagentTaskTool({ registerTool: (t: unknown) => { tool = t; } } as any, h.runtime, () => ({}) as any);
+	await backgroundTasksFor(h.runtime).launch(prepared("run-timeout"), ctx);
+	await tick();
+	h.gates.get("run-timeout")!({ ...response("run-timeout"), status: "timed-out", enforcedTimeoutMs: 1_800_000, output: { text: "PARTIAL-OUTPUT" } } as unknown as AgentResponse);
+	await tick();
+	const result = await tool.execute("id", { action: "result", id: "run-timeout" }, undefined, undefined, ctx);
+	assert.match(result.content[0].text, /^Subagent timed out after 1800000 ms[^\n]*\n\nPARTIAL-OUTPUT/);
+
+	await backgroundTasksFor(h.runtime).launch(prepared("run-done"), ctx);
+	await tick();
+	h.gates.get("run-done")!(response("run-done"));
+	await tick();
+	const done = await tool.execute("id", { action: "result", id: "run-done" }, undefined, undefined, ctx);
+	assert.doesNotMatch(done.content[0].text, /timed out/);
+});

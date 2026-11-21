@@ -3,7 +3,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type } from "typebox";
 import type { ForgeProfileSummary } from "@zihanw/pi-forge/subagent";
 import type { ForgeHostSession } from "../host/session.ts";
-import { DEFAULT_SUBAGENT_TIMEOUT_MS, loadForgeSubagentSettings, resolveSubagentProfilePolicy, type ForgeSubagentSettings, type ResolvedSubagentProfilePolicy } from "../config/subagents.ts";
+import { DEFAULT_SUBAGENT_TIMEOUT_MS, loadForgeSubagentSettings, MAX_SUBAGENT_TIMEOUT_MS, MIN_SUBAGENT_TIMEOUT_MS, resolveSubagentProfilePolicy, type ForgeSubagentSettings, type ResolvedSubagentProfilePolicy } from "../config/subagents.ts";
 
 const MAX_VISIBLE_DESCRIPTION_CHARS = 1_000;
 const MODEL_OVERRIDES_ALLOWED_TEXT = "allowed (permission only; nothing switches automatically). A run may pass model provider/id and/or thinkingLevel; omitted fields use the profile values above (or retained child settings when continuing). An unsupported model or thinking level is an error with no fallback. Overrides can change cost and which provider receives prompt data.";
@@ -186,7 +186,7 @@ export function renderProfileCatalog(
 			: "Approval mode: interactive; a ready profile still undergoes exact backend preflight and per-run human approval.",
 	];
 	if (defaultBackend) lines.push(`Default backend: ${defaultBackend.id} (${defaultBackend.source}); the interactive forge_subagent backend parameter or /forge-agent --backend overrides it per run.`);
-	if (timeout) lines.push(`Timeout: ${timeout.milliseconds} ms (${timeout.source}; best-effort host abort).`);
+	if (timeout) lines.push(`Timeout: ${timeout.milliseconds} ms (${timeout.source}; best-effort host abort). Profile timeouts below are defaults; the forge_subagent timeoutMs parameter overrides them per run (${MIN_SUBAGENT_TIMEOUT_MS}-${MAX_SUBAGENT_TIMEOUT_MS} ms).`);
 	if (configWarnings.length > 0) lines.push(...configWarnings.map((warning) => `Configuration warning: ${warning}`));
 
 	if (ready.length > 0) {

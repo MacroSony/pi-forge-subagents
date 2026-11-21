@@ -8,6 +8,7 @@ import type { ForgeHostSession } from "../host/session.ts";
 import { backgroundTasksFor, type BackgroundTaskStatus, type ForgeContinuationSummary } from "../runtime/background-tasks.ts";
 import type { ForgeSubagentRuntime } from "../runtime/subagent-runtime.ts";
 import { mapForgeSubagentResponseUsage } from "./forge-subagent-usage.ts";
+import { timedOutNote } from "./timeout-note.ts";
 
 /** Management itself never starts inference or claims usage during read-only inspection. */
 export function registerForgeSubagentTaskTool(
@@ -48,8 +49,9 @@ export function registerForgeSubagentTaskTool(
 				const collected = manager.result(ctx, params.id!);
 				const mapped = collected.creditUsage ? mapForgeSubagentResponseUsage(collected.response) : {};
 				const response = collected.response;
+				const timeoutNote = timedOutNote(response);
 				const text = response
-					? `${response.output?.text ?? `Subagent ${response.status}.`}${response.status === "failed" ? `\n${JSON.stringify(response.error)}` : ""}${collected.task.continuationId ? `\nRetained child: ${collected.task.continuationId}` : response.continuationId ? "\nRetained context has been released or expired." : ""}`
+					? `${timeoutNote ? `${timeoutNote}\n\n` : ""}${response.output?.text ?? `Subagent ${response.status}.`}${response.status === "failed" ? `\n${JSON.stringify(response.error)}` : ""}${collected.task.continuationId ? `\nRetained child: ${collected.task.continuationId}` : response.continuationId ? "\nRetained context has been released or expired." : ""}`
 					: `${collected.task.id}: ${collected.task.status}${collected.task.error ? `\n${collected.task.error}` : ". Result not yet available."}`;
 				return {
 					content: [{ type: "text", text }],
