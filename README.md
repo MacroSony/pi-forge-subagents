@@ -10,14 +10,14 @@ preparation artifacts out. It never imports main-package internals.
 
 ## Compatibility and release validation
 
-Requires **Forge ^0.5.8** and **pi-subagent-runtime ^0.1.0-beta.5**.
+Requires **Forge ^0.5.13** and **pi-subagent-runtime ^0.1.0-beta.5**.
 Both dependency floors are published. Features under the changelog's
 Unreleased heading are source changes, not a claim that npm has been updated.
 
 Pi SDK packages and TypeBox are optional wildcard host peers, not bundled
-runtime dependencies. Development pins are Pi **1.0.2** and TypeBox **1.3.27**.
-The packed real-host/real-child gate also runs against Pi **0.87.0** with
-TypeBox **1.3.7**. These are tested combinations, not a claim that every Pi
+runtime dependencies. Development pins are Pi **1.6.0** and TypeBox **1.3.27**.
+The packed real-host/real-child gate also runs against Pi **0.87.0** and
+**1.0.4** with TypeBox **1.3.7**, and Pi **1.5.0** with TypeBox **1.3.27**. These are tested combinations, not a claim that every Pi
 release is supported. Built-in in-process execution requires Pi's ModelRuntime
 and authenticated preparation APIs; peers alone do not certify an older host.
 
@@ -271,7 +271,13 @@ the human subagent command interface.
 - `--`: Delimiter marking the beginning of the task text. Preserves literal flags, whitespace, and quotes without shell interpretation.
 
 Model tools expose the same options as `model`, `thinkingLevel`, `cwd`, `keepContext`, `continueId`, and
-`background` on `forge_subagent`. Background model calls also accept
+`background` on `forge_subagent`. `forge_subagent` also accepts a per-run
+`timeoutMs` (1000–3600000): omitted uses the profile's configured timeout, and
+a value applies to that run only (each `continueId` turn picks its own). It
+needs no extra opt-in; the configured timeout stays the default. Timeouts are
+a best-effort host abort; a timed-out result starts with an explicit
+"Subagent timed out after N ms" line before any partial output, in both the
+foreground result and `forge_subagent_task` `result`. Background model calls also accept
 `notifyOnComplete: false` to opt one run out of completion notifications
 (they are only sent when the human enabled the opt-in); `true` cannot override
 the human master switch. Foreground calls never notify.
