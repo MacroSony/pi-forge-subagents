@@ -34,13 +34,19 @@ interface Task extends BackgroundTaskStatus {
 	notificationDone: boolean;
 	unattended: boolean;
 	requiresModelOverridePermission: boolean;
+	/** Native usage was already recorded as a host usage entry when the task ended (Pi 1.8+). */
+	nativeUsageRecorded: boolean;
 }
 export interface BackgroundTaskResult {
 	task: BackgroundTaskStatus;
 	response?: AgentResponse;
 	/** Only the first model-tool collection may carry a usage receipt. */
 	creditUsage: boolean;
+	/** True when native usage was recorded at task end; collection must not attach it again. */
+	nativeUsageRecorded: boolean;
 }
+/** Records a terminal response's native usage on the host; returns true when the host accepted it. */
+export type BackgroundUsageRecorder = (response: AgentResponse, profileId: string) => boolean;
 
 /** Session-local foreground/background coordination, not durable storage. */
 export class ForgeBackgroundTasks {
@@ -69,6 +75,7 @@ export class ForgeBackgroundTasks {
 		notifyOnComplete?: boolean;
 		unattended?: boolean;
 		requiresModelOverridePermission?: boolean;
+		recordUsage?: BackgroundUsageRecorder;
 	} = {}): Promise<BackgroundTaskStatus> {
 		if (!this.runtime.start) throw new Error("Background execution requires the updated subagent runtime adapter.");
 		for (const [id, task] of this.tasks) {
@@ -91,6 +98,7 @@ export class ForgeBackgroundTasks {
 			notificationDone: false,
 			unattended: options.unattended ?? false,
 			requiresModelOverridePermission: options.requiresModelOverridePermission ?? false,
+			nativeUsageRecorded: false,
 		};
 		// Reserve before awaiting start, so parallel launches respect the bound.
 		this.tasks.set(id, task);
@@ -108,6 +116,8 @@ export class ForgeBackgroundTasks {
 				if (epoch !== this.epoch || this.tasks.get(id) !== task) return;
 				task.response = response;
 				task.status = response.status;
+				// Same parent session (epoch unchanged): credit now, whether or not the result is ever collected.
+				try { task.nativeUsageRecorded = options.recordUsage?.(response, task.profileId) === true; } catch { task.nativeUsageRecorded = false; }
 				this.enqueueNotification(task);
 			}, (error: unknown) => {
 				if (epoch !== this.epoch || this.tasks.get(id) !== task) return;
@@ -175,7 +185,7 @@ export class ForgeBackgroundTasks {
 			task.collected = true;
 			this.pendingNotifications.delete(task.id);
 		}
-		return { task: this.view(task, ctx), ...(task.response ? { response: structuredClone(task.response) } : {}), creditUsage };
+		return { task: this.view(task, ctx), ...(task.response ? { response: structuredClone(task.response) } : {}), creditUsage, nativeUsageRecorded: task.nativeUsageRecorded };
 	}
 
 	async cancel(ctx: ExtensionContext, id: string): Promise<BackgroundTaskStatus> {

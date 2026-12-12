@@ -10,14 +10,14 @@ preparation artifacts out. It never imports main-package internals.
 
 ## Compatibility and release validation
 
-Requires **Forge ^0.5.13** and **pi-subagent-runtime ^0.1.0-beta.5**.
+Requires **Forge ^0.5.14** and **pi-subagent-runtime ^0.1.0-beta.5**.
 Both dependency floors are published. Features under the changelog's
 Unreleased heading are source changes, not a claim that npm has been updated.
 
 Pi SDK packages and TypeBox are optional wildcard host peers, not bundled
-runtime dependencies. Development pins are Pi **1.6.0** and TypeBox **1.3.27**.
+runtime dependencies. Development pins are Pi **1.10.0** and TypeBox **1.3.27**.
 The packed real-host/real-child gate also runs against Pi **0.87.0** and
-**1.0.4** with TypeBox **1.3.7**, and Pi **1.5.0** with TypeBox **1.3.27**. These are tested combinations, not a claim that every Pi
+**1.0.4** with TypeBox **1.3.7**, and Pi **1.5.0**, **1.7.0** and **1.8.0** with TypeBox **1.3.27**. These are tested combinations, not a claim that every Pi
 release is supported. Built-in in-process execution requires Pi's ModelRuntime
 and authenticated preparation APIs; peers alone do not certify an older host.
 
@@ -69,9 +69,18 @@ Forge public `/subagent` contract at `details.forgeNestedUsage` (schema version
 and `cacheWrite` are included only when cache coverage is complete. Mixed
 coverage omits that pair so the UI can display cache as unknown. A legacy
 runtime without request coverage is retained but receives no invented nested
-request count. A top-level native Pi `usage` is emitted only for complete,
-consistent token/cost coverage; partial or invalid values are never padded with
-zeros.
+request count. Native Pi usage is recorded only for complete, consistent
+token/cost coverage; partial or invalid values are never padded with zeros.
+
+Where native usage goes depends on the host. On Pi 1.8 and later, which give
+extensions `pi.appendUsage()`, each child run is recorded once as a `usage`
+session entry (`kind: "subagent"`, note `forge_subagent <profile>`) under the
+child's own provider/model, so `/session` lists subagent cost per model instead
+of in the generic tool bucket. The tool result then carries no top-level
+`usage` and says `details.nativeUsage: "session-entry"`. On older hosts, or if
+the host rejects the entry, the tool result's top-level `usage` carries it as
+before. Either way Pi counts each run once. Tools that read only tool-result
+usage, such as pi-usage-extension 0.10.2, do not see usage entries.
 
 On hosts with nested tool events (Pi 0.99+), the optional extension carries
 subagent accounting metadata through `parentToolCallId` onto the enclosing
@@ -321,8 +330,9 @@ remain billable even when cleanup fails.
 - **Approval before launch**: Background tasks use the same approval policy as foreground runs. CLI execution always asks; model tools may use explicitly trusted unattended configuration.
 - **Completion notification**: Opt-in (off by default). When the human enables `notifyOnComplete`, eligible background tasks send one notification. A short custom message names completed/failed task IDs and asks the parent to collect results. It is not an assistant result or a user instruction, and does not contain task output or usage.
 - **Non-claiming inspection**: `/forge subagent result <id>` reads results with `claimUsage=false`. Human inspection never steals token or cost accounting from subsequent model-directed tool collection.
-- **Result ownership**: Model-tool collection uses `forge_subagent_task` (`action: "result"`, `id: <runId>`), is allowed only on the launch branch or its descendant, and credits usage once per task. Repeated reads return output without another receipt.
-- **No duplicate ledger**: Native Pi model usage is credited solely through model tool-result collection; usage commands read persisted receipts instead of writing another native usage entry.
+- **Result ownership**: Model-tool collection uses `forge_subagent_task` (`action: "result"`, `id: <runId>`), is allowed only on the launch branch or its descendant, and credits the Forge receipt once per task. Repeated reads return output without another receipt.
+- **When native usage is credited**: On Pi 1.8+, a background run's native usage is recorded as a usage entry in the parent session as soon as the task ends (completed, failed, cancelled or timed out), whether or not its result is ever collected; collection then attaches no native usage. A run that ends after its parent session has closed or switched is not written into another session. On older hosts, native usage is credited only through model tool-result collection, as before.
+- **No duplicate ledger**: Each run's native usage is credited once, either as a usage entry or on one tool result. Usage commands read persisted receipts instead of writing another native usage entry.
 
 ### Quick per-model usage
 

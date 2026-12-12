@@ -22,6 +22,7 @@ import {
 import type { ForgeHostSession } from "../src/host/session.ts";
 import { createForgeSubagentRuntime } from "../src/runtime/subagent-runtime.ts";
 import { registerForgeSubagentTool } from "../src/tool/forge-subagent.ts";
+import { HOST_USAGE_ENTRIES, subagentUsageEntries } from "./helpers/host-usage.ts";
 
 const PROVIDER = "pi-forge-sdk-usage-fixture";
 const MODEL_ID = "sdk-usage-model";
@@ -233,7 +234,19 @@ test("registered forge_subagent survives the real SDK loop and JSONL reload with
 		const forced = process.env.FORGE_EXPECT_LEGACY_RUNTIME !== "1";
 		if (forced) {
 			assert.notEqual(toolResult.details.response.usage.requests, undefined, "release runtime must report usage coverage");
-			assert.deepEqual(toolResult.usage, EXPECTED_NATIVE);
+			if (HOST_USAGE_ENTRIES) {
+				// Pi 1.8+: one usage entry under the child's own model; the tool result carries none.
+				assert.equal(toolResult.usage, undefined);
+				assert.equal(toolResult.details.usageCredited, true);
+				assert.equal(toolResult.details.nativeUsage, "session-entry");
+				const usageEntries = subagentUsageEntries(entries);
+				assert.equal(usageEntries.length, 1);
+				assert.equal(usageEntries[0].provider, PROVIDER);
+				assert.equal(usageEntries[0].model, MODEL_ID);
+				assert.deepEqual(usageEntries[0].usage, EXPECTED_NATIVE);
+			} else {
+				assert.deepEqual(toolResult.usage, EXPECTED_NATIVE);
+			}
 			assert.deepEqual(toolResult.details.forgeNestedUsage, EXPECTED_NESTED);
 		} else {
 			// beta.4 has no coverage metadata: do not promote ambiguous usage into
@@ -258,6 +271,7 @@ test("registered forge_subagent survives the real SDK loop and JSONL reload with
 		const reopenedResults = reopened.getEntries().filter((entry: any) => entry.type === "message" && entry.message?.role === "toolResult");
 		assert.equal(reopenedResults.length, 1);
 		assert.deepEqual((reopenedResults[0] as any).message.usage, toolResult.usage);
+		assert.deepEqual(subagentUsageEntries(reopened.getEntries()), subagentUsageEntries(entries), "usage entries survive JSONL reload");
 		assert.deepEqual((reopenedResults[0] as any).message.details.forgeNestedUsage, toolResult.details.forgeNestedUsage);
 
 		const summarize = await loadSummarizeSessionCacheUsage();

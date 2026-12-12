@@ -8,6 +8,7 @@ import { createAssistantMessageEventStream, createFauxCore, fauxAssistantMessage
 import { createAgentSession, createCodemodeExtension, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { registerForgeSubagentTool } from "../src/tool/forge-subagent.ts";
 import { getSubagentUsageReceipts, registerForgeSubagentUsageBridge } from "../src/usage/receipts.ts";
+import { HOST_USAGE_ENTRIES, subagentUsageEntries } from "./helpers/host-usage.ts";
 
 const U = { tokens: { input: 11, output: 7, cacheRead: 5, cacheWrite: 2, total: 25 }, requests: { total: 1, cacheKnown: 1, usageKnown: 1 }, cost: { amount: 0.037, currency: "USD", breakdown: { input: 0.01, output: 0.02, cacheRead: 0.003, cacheWrite: 0.004 } } };
 const native = { input: 11, output: 7, cacheRead: 5, cacheWrite: 2, totalTokens: 25, cost: { input: 0.01, output: 0.02, cacheRead: 0.003, cacheWrite: 0.004, total: 0.037 } };
@@ -81,8 +82,22 @@ async function runScript(code: string, options: { bridge?: boolean; tool?: strin
 		const reopened = SessionManager.open(file).getBranch();
 		assert.deepEqual(reopened, JSON.parse(JSON.stringify(entries)), "JSONL reopen preserves every serializable field (undefined is omitted by JSON)");
 		const summarize = (await import(new URL("./session-usage.js", import.meta.resolve("@zihanw/pi-forge")).href)).summarizeSessionCacheUsage;
-		return { message, receipts: getSubagentUsageReceipts(reopened), summary: summarize(reopened), stats: session.getSessionStats(), toolEvents, cancelled, jsonl: readFileSync(file, "utf8") };
+		return { message, receipts: getSubagentUsageReceipts(reopened), summary: summarize(reopened), stats: session.getSessionStats(), toolEvents, cancelled, jsonl: readFileSync(file, "utf8"), usageEntries: subagentUsageEntries(reopened) };
 	} finally { disposed?.(); session?.dispose(); await runtime.dispose(); modelRuntime.unregisterProvider(provider); rmSync(cwd, { recursive: true, force: true }); }
+}
+
+/** Each complete child run's native usage is counted exactly once: on Pi 1.8+ as a usage entry under the child model, before that on the persisted tool result. */
+function assertNativeSubagentUsage(result: any, n: number) {
+	if (HOST_USAGE_ENTRIES) {
+		assert.equal(result.message.usage, undefined, "native usage lives in usage entries, not on the tool result");
+		assert.equal(result.usageEntries.length, n);
+		for (const entry of result.usageEntries) {
+			assert.equal(entry.provider, "forge-receipt-sdk-faux"); assert.equal(entry.model, "selected-not-physical");
+			assert.deepEqual(entry.usage, native); assert.equal(entry.note, "forge_subagent project:worker");
+		}
+	} else {
+		assert.deepEqual(result.message.usage, native);
+	}
 }
 
 function assertSubagentTotals(result: any, n: number, partial = false) {
@@ -101,20 +116,20 @@ test("real SDK codemode + JSONL reopen restores Forge nested totals without chan
 	const code = `text(await ${subCall});`;
 	const baseline = await runScript(code, { bridge: false }); const bridged = await runScript(code);
 	assert.equal(baseline.summary.nested.session.calls, 0, "reproduce codemode detail loss");
-	assertSubagentTotals(bridged, 1); assert.deepEqual(bridged.message.usage, native);
+	assertSubagentTotals(bridged, 1); assertNativeSubagentUsage(bridged, 1);
 	for (const key of ["structuredContent", "isError", "usage"]) assert.deepEqual(bridged.message[key], baseline.message[key]);
 	assert.deepEqual(bridged.stats.tokens, baseline.stats.tokens); assert.equal(bridged.stats.cost, baseline.stats.cost); assert.deepEqual(bridged.summary.main, baseline.summary.main);
 });
 
 test("real SDK genuine codemode recursively carries receipts through two wrapper levels", async () => {
 	const result = await runScript(`text(await tools.deep_wrapper({}));`);
-	assertSubagentTotals(result, 1); assert.deepEqual(result.message.usage, native);
+	assertSubagentTotals(result, 1); assertNativeSubagentUsage(result, 1);
 	assert.ok(result.toolEvents.some((e: any) => e.toolName === "forge_subagent" && e.parentToolCallId === "root/1/1"));
 });
 
 test("real SDK nested recursive fixture dedupes once and never copies native usage", async () => {
 	const result = await runScript(`text(await tools.recursive({}));`);
-	assertSubagentTotals(result, 1); assert.deepEqual(result.message.usage, native);
+	assertSubagentTotals(result, 1); assertNativeSubagentUsage(result, 1);
 	assert.ok(result.toolEvents.some((e: any) => e.parentToolCallId === "root/1"));
 });
 
@@ -138,7 +153,7 @@ test("real SDK failed codemode preserves already consumed partial subagent usage
 
 test("real SDK cancelled child response keeps partial unknown-cache usage; no native fabrication", async () => {
 	const result = await runScript(`text(await ${subCall});`, { statuses: ["cancelled"], partial: true });
-	assertSubagentTotals(result, 1, true); assert.equal(result.receipts[0].status, "cancelled"); assert.equal(result.message.usage, undefined); assert.equal(result.stats.cost, 0);
+	assertSubagentTotals(result, 1, true); assert.equal(result.receipts[0].status, "cancelled"); assert.equal(result.message.usage, undefined); assert.equal(result.usageEntries.length, 0, "partial cache-unknown usage is never promoted to native"); assert.equal(result.stats.cost, 0);
 });
 
 test("real SDK codemode cancels an unfinished call after usage; actual AbortSignal delta survives", { timeout: 15000 }, async () => {
@@ -152,7 +167,7 @@ test("real SDK codemode cancels an unfinished call after usage; actual AbortSign
 
 test("C5 real SDK forwarding wrapper preserves exactly one request in Forge and native JSONL totals", async () => {
 	const result = await runScript(`text(await tools.forward_nested({}));`);
-	assertSubagentTotals(result, 1); assert.deepEqual(result.message.usage, native);
+	assertSubagentTotals(result, 1); assertNativeSubagentUsage(result, 1);
 	assert.equal(result.stats.cost, 0.037); assert.deepEqual(result.stats.tokens, { input: 11, output: 7, cacheRead: 5, cacheWrite: 2, total: 25 });
 	const wrapper = result.toolEvents.find((e: any) => e.toolName === "forward_nested");
 	assert.equal(wrapper.details.forgeNestedUsage.requests, 1); assert.equal(wrapper.details.forgeSubagentUsage.runs.length, 1);
@@ -160,6 +175,6 @@ test("C5 real SDK forwarding wrapper preserves exactly one request in Forge and 
 
 test("C5 real SDK directly persisted forwarding wrapper does not double the Forge summarizer", async () => {
 	const result = await runScript("", { tool: "forward_nested" });
-	assertSubagentTotals(result, 1); assert.deepEqual(result.message.usage, native);
+	assertSubagentTotals(result, 1); assertNativeSubagentUsage(result, 1);
 	assert.equal(result.summary.nested.session.calls, 1);
 });

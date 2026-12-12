@@ -5,6 +5,7 @@ import { Type } from "typebox";
 import type { AgentResponse, SubagentDiagnostic } from "../contract/index.ts";
 import type { ForgeSubagentPreparedRun, ForgeSubagentRuntime, SubagentBackendExecutionUpdate } from "../runtime/subagent-runtime.ts";
 import { mapForgeSubagentResponseUsage } from "./forge-subagent-usage.ts";
+import { appendSubagentUsageEntry, hostRecordsUsageEntries } from "./native-usage.ts";
 import { timedOutNote } from "./timeout-note.ts";
 import type { ForgeNestedUsage } from "@zihanw/pi-forge/subagent";
 import { canonicalDelegationProfileId, isValidSubagentTimeoutMs, loadForgeSubagentSettings, MAX_SUBAGENT_TIMEOUT_MS, MIN_SUBAGENT_TIMEOUT_MS, profileAuthorizationHint, resolveSubagentProfilePolicy } from "../config/subagents.ts";
@@ -77,6 +78,10 @@ export interface ForgeSubagentToolDetails {
 	cwd?: string;
 	/** Optional v1 nested model-usage receipt consumed by the main Forge host. */
 	forgeNestedUsage?: ForgeNestedUsage;
+	/** True when this result credits the run's usage (set when it was recorded as a Pi usage entry). */
+	usageCredited?: boolean;
+	/** "session-entry": native usage was recorded with pi.appendUsage() instead of on this tool result. */
+	nativeUsage?: "session-entry";
 }
 
 export interface ForgeSubagentApprovalResult {
@@ -331,10 +336,15 @@ export function registerForgeSubagentTool(
 							notifyOnComplete: params.notifyOnComplete,
 							unattended: !approvalRequired,
 							requiresModelOverridePermission: Boolean(modelOverride || params.thinkingLevel !== undefined),
+							// Pi 1.8+: credit usage when the task ends, so uncollected/cancelled runs are not lost.
+							recordUsage: (response, profileId) => appendSubagentUsageEntry(pi, response.model, mapForgeSubagentResponseUsage(response).native, profileId),
 						});
 						prepared = undefined;
+						const usageNote = hostRecordsUsageEntries(pi)
+							? "Its model usage is recorded in this session when it finishes; the result is returned only on result collection."
+							: "No result or usage is credited until result collection.";
 						return {
-							content: toolContent(`Background subagent launched: ${launched.id}. Use forge_subagent_task with action status/result/cancel and this id. No result or usage is credited until result collection.`),
+							content: toolContent(`Background subagent launched: ${launched.id}. Use forge_subagent_task with action status/result/cancel and this id. ${usageNote}`),
 							details: { ...running, status: "running", runId: launched.id, background: true, cwd: launched.cwd },
 						};
 					}
@@ -348,12 +358,15 @@ export function registerForgeSubagentTool(
 					prepared = undefined;
 					try { runtime.takeReport?.(response.runId); } catch { /* Report disposal must not lose the final usage receipt. */ }
 					const mappedUsage = mapForgeSubagentResponseUsage(response);
+					// Pi 1.8+: record the child's usage under its own model; the result then carries no native usage.
+					const usageEntryRecorded = appendSubagentUsageEntry(pi, response.model, mappedUsage.native, running.profileId);
 					const finalDetails: ForgeSubagentToolDetails = {
 						...running,
 						status: response.status,
 						progress: [...progress],
 						response,
 						...(mappedUsage.nested ? { forgeNestedUsage: mappedUsage.nested } : {}),
+						...(usageEntryRecorded ? { usageCredited: true, nativeUsage: "session-entry" as const } : {}),
 					};
 					// Unattended runs have no approval dialog, so surface the plan
 					// diagnostics that explain the effective tool set (or its absence)
@@ -376,7 +389,7 @@ export function registerForgeSubagentTool(
 					return {
 						content: toolContent([...(timeoutNote ? [timeoutNote] : []), outputText, ...notes].join("\n\n")),
 						details: finalDetails,
-						...(mappedUsage.native ? { usage: mappedUsage.native } : {}),
+						...(mappedUsage.native && !usageEntryRecorded ? { usage: mappedUsage.native } : {}),
 					};
 				} catch (error) {
 					if (prepared) await runtime.discard(prepared).catch(() => undefined);

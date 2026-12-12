@@ -9,6 +9,10 @@ import { Type } from "typebox";
 import forge from "@zihanw/pi-forge";
 import optional from "@zihanw/pi-forge-subagents";
 import { parseForgeNestedUsage } from "@zihanw/pi-forge/subagent";
+// Pi 1.8+ records child usage as session usage entries (pi.appendUsage) instead of on tool results.
+const hostVersion = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'node_modules', '@earendil-works', 'pi-coding-agent', 'package.json'), 'utf8')).version;
+const [hostMajor, hostMinor] = hostVersion.split('.').map(Number);
+const HOST_USAGE_ENTRIES = hostMajor > 1 || (hostMajor === 1 && hostMinor >= 8);
 const cwd = process.env.FORGE_USAGE_CWD;
 assert(cwd, "FORGE_USAGE_CWD must be an isolated test workspace");
 const out = path.join(cwd, 'acceptance-output'), agent = path.join(out, 'agent');
@@ -177,11 +181,23 @@ try {
     queue = [() => fauxAssistantMessage(hasCodemode
             ? fauxToolCall('codemode', { code: 'const results = await Promise.all([tools.forge_subagent({profileId:"project:blue",task:"Return CHILD-OK-blue"}), tools.forge_subagent({profileId:"project:green",task:"Return CHILD-OK-green"})]); text(results);' }, { id: 'wrapper' })
             : [fauxToolCall('forge_subagent', { profileId: 'project:blue', task: 'Return CHILD-OK-blue' }, { id: 'direct-blue' }), fauxToolCall('forge_subagent', { profileId: 'project:green', task: 'Return CHILD-OK-green' }, { id: 'direct-green' })]), done];
+    const subagentEntries = () => manager.getEntries().filter(e => e.type === 'usage' && e.kind === 'subagent');
+    const entriesBefore = subagentEntries().length;
     await session.prompt('Run accounting acceptance');
     await session.waitForIdle();
     const accountingResults = resultMessages().filter(m => hasCodemode ? m.toolCallId === 'wrapper' : ['direct-blue', 'direct-green'].includes(m.toolCallId));
     assert.equal(accountingResults.length, hasCodemode ? 1 : 2);
-    assert.equal(accountingResults.reduce((n, m) => n + m.usage.totalTokens, 0), 50);
+    const resultNative = accountingResults.reduce((n, m) => n + (m.usage?.totalTokens ?? 0), 0);
+    const newEntries = subagentEntries().slice(entriesBefore);
+    if (HOST_USAGE_ENTRIES) {
+        assert.equal(resultNative, 0, 'tool results carry no native usage on Pi 1.8+');
+        assert.equal(newEntries.length, 2);
+        assert.equal(newEntries.reduce((n, e) => n + e.usage.totalTokens, 0), 50);
+        assert.deepEqual(newEntries.map(e => e.note).sort(), ['forge_subagent project:blue', 'forge_subagent project:green']);
+    } else {
+        assert.equal(resultNative, 50);
+        assert.equal(newEntries.length, 0);
+    }
     assert.equal(accountingResults.reduce((n, m) => n + m.details.forgeNestedUsage.requests, 0), 2);
     const receipts = accountingResults.flatMap(m => m.details.forgeSubagentUsage.runs);
     assert.equal(receipts.length, 2);

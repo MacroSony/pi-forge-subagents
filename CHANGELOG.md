@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.7 - Unreleased
+
+- On Pi 1.8 and later, record each subagent run's native usage with `pi.appendUsage()` as a `usage` session entry under the child's own provider/model (`kind: "subagent"`, note `forge_subagent <profile>`). `/session` now lists subagent cost per model instead of lumping it into "Tools/summaries". The tool result no longer carries top-level `usage` on these hosts (it says `details.nativeUsage: "session-entry"`), so Pi still counts each run once. Older hosts, and hosts that reject the entry, keep the tool-result usage path unchanged. Forge nested receipts (`forgeNestedUsage`, `/forge-agent usage`) are unchanged.
+- On Pi 1.8 and later, credit a background run's native usage when the task ends instead of at first result collection. Runs that finished, failed, timed out or were cancelled but were never collected used to lose their usage; now they are counted. A run that ends after its parent session closed or switched is not written into another session.
+- Support Pi 1.7 through 1.10: development SDKs move to Pi 1.10.0, the packed real-host/real-child gate adds Pi 1.7.0 and 1.8.0, and the package requires Forge ^0.5.14 (Pi 1.10 peers).
+- Tools that read only tool-result usage, such as pi-usage-extension 0.10.2, no longer see subagent usage on Pi 1.8+ until they read usage entries.
+
 ## 0.5.6 - 2026-11-21
 
 - Support Pi 1.6. Development SDKs move from Pi 1.0.2 to 1.6.0, and the packed real-host/real-child gate adds Pi 1.5.0 next to 0.87.0 and 1.0.4. The read-only task view copies Pi 1.6's read-only `render()` lines before appending to them.

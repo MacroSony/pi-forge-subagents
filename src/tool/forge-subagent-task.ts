@@ -59,8 +59,10 @@ export function registerForgeSubagentTaskTool(
 						action: "result", task: collected.task, response,
 						usageCredited: collected.creditUsage,
 						...(mapped.nested ? { forgeNestedUsage: mapped.nested } : {}),
+						...(collected.nativeUsageRecorded ? { nativeUsage: "session-entry" as const } : {}),
 					},
-					...(mapped.native ? { usage: mapped.native } : {}),
+					// Pi 1.8+ already recorded native usage when the task ended; attaching it here would double-count.
+					...(mapped.native && !collected.nativeUsageRecorded ? { usage: mapped.native } : {}),
 				};
 			} catch (error) {
 				return { content: [{ type: "text", text: `Subagent task operation failed: ${error instanceof Error ? error.message : String(error)}` }], details: { action: params.action, status: "failed" } };

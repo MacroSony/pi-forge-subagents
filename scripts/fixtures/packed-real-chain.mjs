@@ -2,7 +2,7 @@
 // Real Forge compiler + real optional extension + real parent/child AgentSessions;
 // only provider transport is synthetic (no external model service).
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   createAssistantMessageEventStream, createFauxCore, fauxAssistantMessage,
@@ -15,6 +15,11 @@ import {
 import forge from "@zihanw/pi-forge";
 import subagents from "@zihanw/pi-forge-subagents";
 
+// Pi 1.8+ exposes pi.appendUsage(): child usage becomes a usage entry under the
+// child model and the tool result carries none. Older hosts keep tool-result usage.
+const hostVersion = JSON.parse(readFileSync(join(process.cwd(), "node_modules", "@earendil-works", "pi-coding-agent", "package.json"), "utf8")).version;
+const [hostMajor, hostMinor] = hostVersion.split(".").map(Number);
+const HOST_USAGE_ENTRIES = hostMajor > 1 || (hostMajor === 1 && hostMinor >= 8);
 const cwd = process.env.FORGE_CHAIN_CWD;
 assert.ok(cwd);
 const provider = "packed-chain";
@@ -138,8 +143,14 @@ const waitForTask = async (id) => {
   throw new Error(`background did not settle: ${id}`);
 };
 const resultMessages = () => sessionManager.getEntries().filter((e) => e.type === "message" && e.message.role === "toolResult").map((e) => e.message);
+const assertNative = (result, message) => {
+  if (HOST_USAGE_ENTRIES) {
+    assert.equal(result.usage, undefined, "native usage is a session usage entry on Pi 1.8+");
+    assert.equal(result.details.nativeUsage, "session-entry");
+  } else assert.deepEqual(result.usage, receipt, message);
+};
 const assertReceipt = (result) => {
-  assert.deepEqual(result.usage, receipt);
+  assertNative(result);
   assert.deepEqual(result.details.forgeNestedUsage, { schemaVersion: 1, requests: 1, input: 11, output: 7, cacheRead: 5, cacheWrite: 2 });
 };
 function failNextChildDispose() {
@@ -228,6 +239,16 @@ try {
   assert.deepEqual(transcripts.at(-1).tools, []);
   assertReceipt(empty);
 
+  // The runs above call tool.execute() directly, outside the parent SDK loop. Older
+  // hosts never persisted their tool-result usage; Pi 1.8+ records it as usage
+  // entries in the session. Totals below add exactly that off-loop usage, so the
+  // fixed parent-loop numbers still prove each child run is counted once.
+  const subagentEntries = () => sessionManager.getEntries().filter((e) => e.type === "usage" && e.kind === "subagent");
+  const offLoopTokens = subagentEntries().reduce((n, e) => n + e.usage.totalTokens, 0);
+  const offLoopCost = subagentEntries().reduce((n, e) => n + e.usage.cost.total, 0);
+  if (HOST_USAGE_ENTRIES) assert.ok(offLoopTokens > 0, "direct runs are recorded on Pi 1.8+");
+  else assert.equal(offLoopTokens, 0);
+
   // Foreground cleanup failure must survive the actual parent SDK tool loop.
   failNextChildDispose();
   faux.setResponses([
@@ -241,7 +262,7 @@ try {
   assert.equal(foreground.details.status, "failed", JSON.stringify(foreground));
   assert.equal(foreground.details.response.error.code, "inprocess-cleanup");
   assertReceipt(foreground);
-  assert.equal(session.getSessionStats().tokens.total, 75, "two parent requests plus failed child receipt");
+  assert.equal(session.getSessionStats().tokens.total, 75 + offLoopTokens, "two parent requests plus failed child receipt");
 
   // Background cleanup failure: launch/status carry no credit, only first result does.
   failNextChildDispose();
@@ -267,8 +288,8 @@ try {
   assert.equal(results[2].details.usageCredited, false);
   assert.equal(results[2].usage, undefined);
   assert.equal(results[2].details.forgeNestedUsage, undefined);
-  assert.equal(session.getSessionStats().tokens.total, 175, "5 parent + 2 child receipts, not 8");
-  assert.ok(Math.abs(session.getSessionStats().cost - 7 * receipt.cost.total) < 1e-12);
+  assert.equal(session.getSessionStats().tokens.total, 175 + offLoopTokens, "5 parent + 2 child receipts, not 8");
+  assert.ok(Math.abs(session.getSessionStats().cost - (7 * receipt.cost.total + offLoopCost)) < 1e-12);
   const reopened = SessionManager.open(sessionManager.getSessionFile());
   const summarize = (await import(new URL("./session-usage.js", import.meta.resolve("@zihanw/pi-forge")).href)).summarizeSessionCacheUsage;
   const view = summarize(reopened.getBranch());
@@ -306,16 +327,29 @@ try {
   const cancelled = resultMessages().slice(-2);
   assert.equal(cancelled[0].details.response.status, "cancelled");
   assert.equal(cancelled[0].details.usageCredited, true);
-  assert.deepEqual(cancelled[0].usage, receipt, "only the completed first request carries tokens");
+  assertNative(cancelled[0], "only the completed first request carries tokens");
   assert.equal(cancelled[1].details.usageCredited, false);
   assert.equal(cancelled[1].usage, undefined);
   assert.equal(cancelled[1].details.forgeNestedUsage, undefined);
-  assert.equal(session.getSessionStats().tokens.total, 275, "8 parent + 3 nonzero child receipts");
+  assert.equal(session.getSessionStats().tokens.total, 275 + offLoopTokens, "8 parent + 3 nonzero child receipts");
   const cancelledView = summarize(SessionManager.open(sessionManager.getSessionFile()).getBranch());
   assert.equal(cancelledView.main.session.requests, 8);
   assert.equal(cancelledView.nested.session.calls, 3);
   assert.equal(cancelledView.nested.session.requests, 2 + cancelled[0].details.response.usage.requests.total);
   assert.equal(cancelledView.nested.session.input, 33);
+  const usageEntries = sessionManager.getEntries().filter((e) => e.type === "usage" && e.kind === "subagent");
+  if (HOST_USAGE_ENTRIES) {
+    assert.ok(usageEntries.length > 0);
+    for (const entry of usageEntries) {
+      assert.equal(entry.provider, provider);
+      assert.ok([modelId, alternateId].includes(entry.model), entry.model);
+      // One entry per child run: a run with k billed requests records k receipts.
+      const k = entry.usage.totalTokens / receipt.totalTokens;
+      assert.ok(Number.isInteger(k) && k >= 1, JSON.stringify(entry.usage));
+      for (const key of ["input", "output", "cacheRead", "cacheWrite"]) assert.equal(entry.usage[key], receipt[key] * k);
+      assert.ok(Math.abs(entry.usage.cost.total - receipt.cost.total * k) < 1e-12);
+    }
+  } else assert.equal(usageEntries.length, 0);
   assert.deepEqual(extensionErrors, []);
   console.log("real packed chain: PASS (real Forge + SDK parent/child; initial read/empty, target relative read, retained history, cleanup/cancellation usage once, pending collection, JSONL)");
 } finally {

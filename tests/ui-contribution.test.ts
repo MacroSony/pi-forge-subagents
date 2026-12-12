@@ -53,9 +53,9 @@ function profile(profileId: string, scope: "project" | "global", overrides: Part
 
 const catalog = [profile("worker", "project"), profile("reviewer", "global")];
 
-test("package requires the Forge 0.5.13 release baseline (Pi 1.6 peers)", () => {
+test("package requires the Forge 0.5.14 release baseline (Pi 1.10 peers)", () => {
 	const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-	assert.equal(manifest.dependencies["@zihanw/pi-forge"], "^0.5.13");
+	assert.equal(manifest.dependencies["@zihanw/pi-forge"], "^0.5.14");
 });
 
 function completeValues(overrides: Record<string, unknown> = {}): Record<string, unknown> {
