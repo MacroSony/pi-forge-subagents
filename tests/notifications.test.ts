@@ -254,16 +254,17 @@ test("long or unsafe task identifiers never enter a notification", async (t) => 
 	await f.tick(); assert.equal(f.sent.length, 0);
 });
 
-test("shutdown drain sends no completion wake for runs that end while closing", async (t) => {
+test("shutdown drain sends no completion wake, including one queued just before shutdown", async (t) => {
 	const f = fixture(t);
+	await f.manager.launch(prepared("queued"), f.ctx, { notifyOnComplete: true });
 	await f.manager.launch(prepared("closing"), f.ctx, { notifyOnComplete: true });
+	f.runs.get("queued")!.resolve(response("queued"));
+	await Promise.resolve(); await Promise.resolve(); // terminal callback queued the wake; its timer has not fired
 	f.manager.beginShutdown();
-	f.runs.get("closing")!.resolve(response("closing", "cancelled"));
-	await f.tick();
-	f.runs.get("closing")!.resolve(response("closing"));
+	f.runs.get("closing")!.resolve(response("closing")); // first resolution while closing: completed
 	await f.tick();
 	assert.equal(f.sent.length, 0);
-	// Contrast: the same run shape outside shutdown does wake.
+	// Contrast: outside shutdown the same completed run wakes the parent.
 	f.manager.clear();
 	await f.manager.launch(prepared("normal"), f.ctx, { notifyOnComplete: true });
 	f.runs.get("normal")!.resolve(response("normal"));

@@ -314,6 +314,25 @@ function publicStatus(task: Task): BackgroundTaskStatus {
 	return { id: task.id, profileId: task.profileId, ...(task.cwd ? { cwd: task.cwd } : {}), status: task.status, collected: task.collected, ...(task.execution ? { execution: structuredClone(task.execution) } : {}), ...(task.error ? { error: task.error } : {}) };
 }
 
+/**
+ * Parent-session shutdown order: stop launches and wakes, run the caller's other
+ * teardown, drain child work (runs cancelled by the drain still record usage in
+ * the closing session), let their settled promise reactions run, then clear.
+ */
+export async function shutdownBackgroundTasks(
+	manager: ForgeBackgroundTasks,
+	steps: { beforeDrain?: () => void; drain: () => Promise<void> },
+): Promise<void> {
+	manager.beginShutdown();
+	try {
+		steps.beforeDrain?.();
+		await steps.drain();
+		await new Promise<void>((resolve) => setTimeout(resolve, 0));
+	} finally {
+		manager.clear();
+	}
+}
+
 const managers = new WeakMap<ForgeSubagentRuntime, ForgeBackgroundTasks>();
 export function backgroundTasksFor(runtime: ForgeSubagentRuntime): ForgeBackgroundTasks {
 	let manager = managers.get(runtime);

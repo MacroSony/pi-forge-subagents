@@ -9,7 +9,7 @@ import type { ForgeSubagentPreparedRun, ForgeSubagentRunHandle, ForgeSubagentRun
 import { FORGE_THINKING_LEVELS, isForgeThinkingLevel, parseForgeSubagentModel, requestForgeSubagentApproval } from "../tool/forge-subagent.ts";
 import { canonicalProfileId, summarizeProfile } from "../tool/forge-subagent-profiles.ts";
 import { mapForgeSubagentResponseUsage } from "../tool/forge-subagent-usage.ts";
-import { appendSubagentUsageEntry } from "../tool/native-usage.ts";
+import { appendSubagentUsageEntry, hostRecordsUsageEntries } from "../tool/native-usage.ts";
 import { recordedUsageTaskIds, renderSubagentUsageReport, subagentUsageTasks, usageTaskLabels } from "../usage/report.ts";
 import { trySubagentView, withSubagentDialog } from "../ui/dialog-gate.ts";
 import { plainSubagentText } from "../ui/plain-text.ts";
@@ -240,9 +240,9 @@ export function createForgeAgentCommandHandler(
 			if (parsed.background) {
 				const bgManager = backgroundTasksFor(runtime);
 				const targetCwd = prepared.cwd;
-				const status = await bgManager.launch(prepared, ctx, {
+				const status = await bgManager.launch(prepared, ctx, hostRecordsUsageEntries(usageHost) ? {
 					recordUsage: (response, profileId) => appendSubagentUsageEntry(usageHost, response.model, mapForgeSubagentResponseUsage(response).native, profileId, ctx.sessionManager),
-				});
+				} : {});
 				prepared = undefined;
 				await showText(ctx, `pi-forge subagent background: ${parsed.profile}`, [
 					`Background task launched: ${status.id}`,
@@ -261,9 +261,14 @@ export function createForgeAgentCommandHandler(
 			const runProfileId = prepared.plan.profile.profileId;
 			const response = await runtime.execute(prepared, ctx, ctx.signal);
 			prepared = undefined;
-			runtime.takeReport?.(response.runId);
+			try { runtime.takeReport?.(response.runId); } catch { /* Optional report cleanup must not skip usage accounting. */ }
 			// Pi 1.8+: a human-run child is billed like any other; older hosts have no command-side ledger.
-			appendSubagentUsageEntry(usageHost, response.model, mapForgeSubagentResponseUsage(response).native, runProfileId, ctx.sessionManager);
+			if (hostRecordsUsageEntries(usageHost)) {
+				const native = mapForgeSubagentResponseUsage(response).native;
+				if (native && !appendSubagentUsageEntry(usageHost, response.model, native, runProfileId, ctx.sessionManager)) {
+					ctx.ui.notify("pi-forge-subagents: could not record this subagent's usage in the session.", "warning");
+				}
+			}
 			await showText(ctx, `pi-forge subagent result: ${parsed.profile}`, renderResponse(response, targetCwd));
 		} catch (error) {
 			if (prepared) await runtime.discard(prepared).catch(() => undefined);

@@ -32,9 +32,10 @@ export function hostRecordsUsageEntries(pi: unknown): boolean {
  * keeps the tool-result usage path.
  *
  * Pi appends the entry and then notifies session listeners synchronously, so a
- * throwing listener can surface an error after the entry was written. When the
- * session view is available, such an error is resolved by checking whether the
- * new leaf is exactly this entry; without it, an error counts as "not written".
+ * throwing listener can surface an error after the entry was written (possibly
+ * after appending entries of its own). When the session view is available, such
+ * an error is resolved by finding the entry appended directly after the
+ * pre-append leaf; without it, an error counts as "not written".
  */
 export function appendSubagentUsageEntry(
 	pi: unknown,
@@ -68,15 +69,31 @@ function readLeaf(session: UsageEntrySessionView | undefined): string | null | u
 	try { return session?.getLeafId?.(); } catch { return undefined; }
 }
 
+/**
+ * Walk back from the current leaf to the pre-append leaf: our entry is the one
+ * whose parent is the pre-append leaf. Listeners may have appended further
+ * entries before throwing, so the final leaf alone is not enough.
+ */
 function wasWritten(session: UsageEntrySessionView | undefined, leafBefore: string | null | undefined, record: HostUsageRecord): boolean {
 	if (leafBefore === undefined || typeof session?.getEntry !== "function") return false;
 	try {
-		const leaf = session.getLeafId?.();
-		if (!leaf || leaf === leafBefore) return false;
-		const entry = session.getEntry(leaf) as Record<string, unknown> | undefined;
-		return !!entry && entry.type === "usage" && entry.kind === record.kind && entry.provider === record.provider &&
-			entry.model === record.model && entry.note === record.note && isDeepStrictEqual(entry.usage, record.usage);
+		let id = session.getLeafId?.() ?? null;
+		for (let steps = 0; id && id !== leafBefore && steps < MAX_WALK; steps++) {
+			const entry = session.getEntry(id) as Record<string, unknown> | undefined;
+			if (!entry) return false;
+			const parentId = (entry.parentId ?? null) as string | null;
+			if (parentId === leafBefore) return isOurEntry(entry, record);
+			id = parentId;
+		}
+		return false;
 	} catch {
 		return false;
 	}
+}
+
+const MAX_WALK = 256;
+
+function isOurEntry(entry: Record<string, unknown>, record: HostUsageRecord): boolean {
+	return entry.type === "usage" && entry.kind === record.kind && entry.provider === record.provider &&
+		entry.model === record.model && entry.note === record.note && isDeepStrictEqual(entry.usage, record.usage);
 }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AgentResponse } from "../src/contract/index.ts";
-import { backgroundTasksFor, ForgeBackgroundTasks } from "../src/runtime/background-tasks.ts";
+import { backgroundTasksFor, ForgeBackgroundTasks, shutdownBackgroundTasks } from "../src/runtime/background-tasks.ts";
 import type { ForgeSubagentPreparedRun, ForgeSubagentRunHandle, ForgeSubagentRuntime } from "../src/runtime/subagent-runtime.ts";
 import { registerForgeSubagentTaskTool } from "../src/tool/forge-subagent-task.ts";
 import { mapForgeSubagentUsage } from "../src/tool/forge-subagent-usage.ts";
@@ -107,16 +107,25 @@ test("forge_subagent_task result attaches native usage only when it was not alre
 
 test("an error thrown after the host wrote the entry does not cause a second, tool-result count", () => {
 	// Pi appends the entry, then a session listener throws from the synchronous notification.
-	const entries = new Map<string, any>([["leaf-0", { type: "message" }]]);
+	const entries = new Map<string, any>([["leaf-0", { type: "message", id: "leaf-0", parentId: null }]]);
 	let leaf = "leaf-0";
+	let n = 0;
+	const append = (entry: any) => { const id = `e${++n}`; entries.set(id, { ...entry, id, parentId: leaf }); leaf = id; };
 	const session = { getLeafId: () => leaf, getEntry: (id: string) => entries.get(id) };
-	const writesThenThrows = { appendUsage(record: any) { leaf = "usage-1"; entries.set(leaf, { type: "usage", id: leaf, ...record }); throw new Error("listener failed"); } };
+	const writesThenThrows = { appendUsage(record: any) { append({ type: "usage", ...record }); throw new Error("listener failed"); } };
 	assert.equal(appendSubagentUsageEntry(writesThenThrows, { provider: "a", id: "b" }, native, "project:worker", session), true, "already in the session");
+	const listenerAppendsThenThrows = { appendUsage(record: any) { append({ type: "usage", ...record }); append({ type: "custom", customType: "listener" }); throw new Error("listener failed"); } };
+	assert.equal(appendSubagentUsageEntry(listenerAppendsThenThrows, { provider: "a", id: "b" }, native, "project:worker", session), true, "found behind the listener's own entry");
 	const throwsFirst = { appendUsage() { throw new Error("not written"); } };
-	assert.equal(appendSubagentUsageEntry(throwsFirst, { provider: "a", id: "b" }, native, "project:worker", session), false, "leaf is the earlier entry, not a match");
-	const writesOtherThenThrows = { appendUsage() { leaf = "other"; entries.set(leaf, { type: "usage", kind: "cache_warm", provider: "a", model: "b", usage: native }); throw new Error("x"); } };
+	assert.equal(appendSubagentUsageEntry(throwsFirst, { provider: "a", id: "b" }, native, "project:worker", session), false, "nothing appended");
+	const writesOtherThenThrows = { appendUsage() { append({ type: "usage", kind: "cache_warm", provider: "a", model: "b", usage: native }); throw new Error("x"); } };
 	assert.equal(appendSubagentUsageEntry(writesOtherThenThrows, { provider: "a", id: "b" }, native, "project:worker", session), false, "a different entry is not ours");
 	assert.equal(appendSubagentUsageEntry(writesThenThrows, { provider: "a", id: "b" }, native, "project:worker"), false, "no session view: an error counts as not written");
+
+	const empty = new Map<string, any>(); let emptyLeaf: string | null = null;
+	const emptySession = { getLeafId: () => emptyLeaf, getEntry: (id: string) => empty.get(id) };
+	const firstEntry = { appendUsage(record: any) { empty.set("u1", { type: "usage", id: "u1", parentId: null, ...record }); emptyLeaf = "u1"; throw new Error("x"); } };
+	assert.equal(appendSubagentUsageEntry(firstEntry, { provider: "a", id: "b" }, native, "project:worker", emptySession), true, "works as the first entry of a session");
 });
 
 test("shutdown drains running children into the closing session, then ignores later completions", async () => {
@@ -138,4 +147,34 @@ test("shutdown drains running children into the closing session, then ignores la
 	assert.deepEqual(recorded, ["run-drained"], "after clear, nothing is written");
 	await manager.launch(prepared("run-next-session"), ctx, { recordUsage });
 	assert.equal(manager.status(ctx, "run-next-session")[0]!.status, "running", "clear() reopens the manager for the next session");
+});
+
+test("shutdownBackgroundTasks: drain cancellations record in the closing session, then the table is cleared even if draining fails", async () => {
+	const { runtime, gates } = gatedRuntime();
+	const manager = new ForgeBackgroundTasks(runtime);
+	const ctx = ctxFor();
+	const recorded: string[] = [];
+	const order: string[] = [];
+	const recordUsage = (r: AgentResponse) => { recorded.push(r.runId); return true; };
+	await manager.launch(prepared("run-a"), ctx, { recordUsage });
+	await manager.launch(prepared("run-b"), ctx, { recordUsage });
+	await shutdownBackgroundTasks(manager, {
+		beforeDrain: () => { order.push("teardown"); },
+		drain: async () => {
+			order.push("drain");
+			await assert.rejects(manager.launch(prepared("run-x"), ctx), /shutting down/, "closed before teardown and drain");
+			gates.get("run-a")!(response("run-a", "cancelled")); // the drain cancels it
+		},
+	});
+	assert.deepEqual(order, ["teardown", "drain"]);
+	assert.deepEqual(recorded, ["run-a"], "the cancelled run's usage landed before the table was cleared");
+	gates.get("run-b")!(response("run-b"));
+	await tick();
+	assert.deepEqual(recorded, ["run-a"], "a run ending after shutdown is not recorded");
+
+	await manager.launch(prepared("run-c"), ctx, { recordUsage });
+	await assert.rejects(shutdownBackgroundTasks(manager, { drain: async () => { throw new Error("drain failed"); } }), /drain failed/);
+	gates.get("run-c")!(response("run-c"));
+	await tick();
+	assert.deepEqual(recorded, ["run-a"], "cleared even when draining throws");
 });

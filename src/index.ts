@@ -6,7 +6,7 @@ import { createForgeSubagentRuntime } from "./runtime/subagent-runtime.ts";
 import { registerForgeAgentCommand } from "./command/forge-agent.ts";
 import { registerForgeSubagentTool } from "./tool/forge-subagent.ts";
 import { registerForgeSubagentTaskTool } from "./tool/forge-subagent-task.ts";
-import { backgroundTasksFor } from "./runtime/background-tasks.ts";
+import { backgroundTasksFor, shutdownBackgroundTasks } from "./runtime/background-tasks.ts";
 import { canonicalProfileId, registerForgeSubagentProfilesTool, renderEmbeddedSummaryText, summarizeProfile } from "./tool/forge-subagent-profiles.ts";
 import { loadForgeSubagentSettings, resolveSubagentProfilePolicy } from "./config/subagents.ts";
 import { createForgeSubagentSettingsContribution } from "./ui-contribution/subagent-settings-contribution.ts";
@@ -126,22 +126,18 @@ export default function piForgeSubagents(pi: ExtensionAPI): ForgeSubagentsExtens
 
 	pi.on("session_shutdown", async () => {
 		lifecycleGeneration++;
-		const background = backgroundTasksFor(runtime);
 		// Pi keeps this session's runner valid until shutdown handlers finish, so drain
-		// child work first: runs cancelled by the drain still record their usage here.
-		background.beginShutdown();
-		stopForgeAgentCommand();
-		currentContext = undefined;
-		session?.dispose();
-		session = undefined;
-		stopSettingsContribution();
-		try {
-			await runtime.dispose();
-			// Let terminal callbacks of the drained runs (promise reactions) run first.
-			await new Promise<void>((resolve) => setTimeout(resolve, 0));
-		} finally {
-			background.clear();
-		}
+		// child work before clearing: runs cancelled by the drain record their usage here.
+		await shutdownBackgroundTasks(backgroundTasksFor(runtime), {
+			beforeDrain: () => {
+				stopForgeAgentCommand();
+				currentContext = undefined;
+				session?.dispose();
+				session = undefined;
+				stopSettingsContribution();
+			},
+			drain: () => runtime.dispose(),
+		});
 	});
 
 	pi.registerCommand("subagent", {

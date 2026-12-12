@@ -444,17 +444,26 @@ test("run --background: launches via background manager after approval, no injec
 
 test("run records the child's usage on Pi 1.8+ hosts, foreground and background; without the host API it records none", async () => {
 	const usage = { tokens: { input: 10, output: 20, cacheRead: 3, cacheWrite: 1, total: 34 }, requests: { total: 1, cacheKnown: 1, usageKnown: 1 }, cost: { amount: 0.5, currency: "USD", breakdown: { input: 0.2, output: 0.2, cacheRead: 0.05, cacheWrite: 0.05 } } };
-	const childResponse = (runId: string) => ({ status: "completed", runId, backendId: "pi-inprocess", model: { provider: "child-p", id: "child-m" }, durationMs: 1, effectiveToolIds: [], output: { text: "ok" }, usage: structuredClone(usage) }) as any;
-	const dummyPrepared = createDummyPrepared();
-	const runtime = createDummyRuntime({
-		prepare: async () => ({ ok: true as const, prepared: dummyPrepared }),
-		execute: async () => childResponse("run-fg"),
-		start: async () => ({ id: dummyPrepared.plan.runId, result: Promise.resolve(childResponse(dummyPrepared.plan.runId)), cancel: async () => undefined }),
-	});
+	const childResponse = (runId: string) => ({ status: "completed", runId, backendId: "pi-inprocess", model: { provider: "child-p", id: "child-m" }, durationMs: 1, effectiveToolIds: [], output: { text: "CHILD-OK" }, usage: structuredClone(usage) }) as any;
+	const runtimeFor = () => {
+		const dummyPrepared = createDummyPrepared();
+		return createDummyRuntime({
+			prepare: async () => ({ ok: true as const, prepared: dummyPrepared }),
+			execute: async () => childResponse("run-fg"),
+			start: async () => ({ id: dummyPrepared.plan.runId, result: Promise.resolve(childResponse(dummyPrepared.plan.runId)), cancel: async () => undefined }),
+		});
+	};
+	// Register through the production entry point so the extension API is what gets wired in.
+	const registered = (api: Record<string, unknown>, runtime: any) => {
+		let handler: any;
+		registerForgeAgentCommand({ registerCommand: (name: string, def: any) => { if (name === "forge-agent") handler = def.handler; }, ...api } as any, runtime, () => ({}) as ForgeHostSession);
+		assert.ok(handler);
+		return handler;
+	};
+	const editors: string[] = [];
+	const approve = { ui: { notify: () => undefined, setStatus: () => undefined, theme: { fg: (_c: string, text: string) => text }, editor: async (_title: string, text: string) => { editors.push(text); }, select: async () => "Approve and run" } };
 	const records: any[] = [];
-	const host = { appendUsage(record: any) { records.push(record); } };
-	const handler = createForgeAgentCommandHandler(runtime, () => ({}) as ForgeHostSession, undefined, host);
-	const approve = { ui: { notify: () => undefined, setStatus: () => undefined, theme: { fg: (_c: string, text: string) => text }, editor: async () => undefined, select: async () => "Approve and run" } };
+	const handler = registered({ appendUsage(record: any) { records.push(record); } }, runtimeFor());
 	await handler("run worker foreground task", createDummyContext(approve).ctx);
 	assert.equal(records.length, 1);
 	assert.equal(records[0].kind, "subagent"); assert.equal(records[0].provider, "child-p"); assert.equal(records[0].model, "child-m");
@@ -463,9 +472,11 @@ test("run records the child's usage on Pi 1.8+ hosts, foreground and background;
 	await new Promise((resolve) => setTimeout(resolve, 0));
 	assert.equal(records.length, 2, "background run is recorded when it ends, without any collection");
 
-	const legacy = createForgeAgentCommandHandler(runtime, () => ({}) as ForgeHostSession);
+	editors.length = 0;
+	const legacy = registered({}, runtimeFor());
 	await legacy("run worker foreground task", createDummyContext(approve).ctx);
 	assert.equal(records.length, 2, "no host API: nothing recorded (pre-1.8 behavior)");
+	assert.match(editors.join("\n"), /CHILD-OK/, "the result is still shown");
 });
 
 test("release: calls runtime.releaseContinuation and notifies", async () => {
