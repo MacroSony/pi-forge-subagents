@@ -246,8 +246,16 @@ try {
   const subagentEntries = () => sessionManager.getEntries().filter((e) => e.type === "usage" && e.kind === "subagent");
   const offLoopTokens = subagentEntries().reduce((n, e) => n + e.usage.totalTokens, 0);
   const offLoopCost = subagentEntries().reduce((n, e) => n + e.usage.cost.total, 0);
-  if (HOST_USAGE_ENTRIES) assert.ok(offLoopTokens > 0, "direct runs are recorded on Pi 1.8+");
-  else assert.equal(offLoopTokens, 0);
+  // Independent expectation, not derived from what was written: six direct child
+  // runs (one of them a retained two-request run), i.e. 7 billed child requests.
+  if (HOST_USAGE_ENTRIES) {
+    assert.equal(subagentEntries().length, 6, "one entry per direct child run");
+    assert.equal(offLoopTokens, 7 * receipt.totalTokens);
+    assert.ok(Math.abs(offLoopCost - 7 * receipt.cost.total) < 1e-12);
+  } else {
+    assert.equal(subagentEntries().length, 0);
+    assert.equal(offLoopTokens, 0);
+  }
 
   // Foreground cleanup failure must survive the actual parent SDK tool loop.
   failNextChildDispose();

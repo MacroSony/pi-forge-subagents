@@ -253,3 +253,20 @@ test("long or unsafe task identifiers never enter a notification", async (t) => 
 	}
 	await f.tick(); assert.equal(f.sent.length, 0);
 });
+
+test("shutdown drain sends no completion wake for runs that end while closing", async (t) => {
+	const f = fixture(t);
+	await f.manager.launch(prepared("closing"), f.ctx, { notifyOnComplete: true });
+	f.manager.beginShutdown();
+	f.runs.get("closing")!.resolve(response("closing", "cancelled"));
+	await f.tick();
+	f.runs.get("closing")!.resolve(response("closing"));
+	await f.tick();
+	assert.equal(f.sent.length, 0);
+	// Contrast: the same run shape outside shutdown does wake.
+	f.manager.clear();
+	await f.manager.launch(prepared("normal"), f.ctx, { notifyOnComplete: true });
+	f.runs.get("normal")!.resolve(response("normal"));
+	await f.tick();
+	assert.equal(f.sent.length, 1);
+});

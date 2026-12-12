@@ -337,7 +337,7 @@ export function registerForgeSubagentTool(
 							unattended: !approvalRequired,
 							requiresModelOverridePermission: Boolean(modelOverride || params.thinkingLevel !== undefined),
 							// Pi 1.8+: credit usage when the task ends, so uncollected/cancelled runs are not lost.
-							recordUsage: (response, profileId) => appendSubagentUsageEntry(pi, response.model, mapForgeSubagentResponseUsage(response).native, profileId),
+							recordUsage: (response, profileId) => appendSubagentUsageEntry(pi, response.model, mapForgeSubagentResponseUsage(response).native, profileId, ctx.sessionManager),
 						});
 						prepared = undefined;
 						const usageNote = hostRecordsUsageEntries(pi)
@@ -359,7 +359,7 @@ export function registerForgeSubagentTool(
 					try { runtime.takeReport?.(response.runId); } catch { /* Report disposal must not lose the final usage receipt. */ }
 					const mappedUsage = mapForgeSubagentResponseUsage(response);
 					// Pi 1.8+: record the child's usage under its own model; the result then carries no native usage.
-					const usageEntryRecorded = appendSubagentUsageEntry(pi, response.model, mappedUsage.native, running.profileId);
+					const usageEntryRecorded = appendSubagentUsageEntry(pi, response.model, mappedUsage.native, running.profileId, ctx.sessionManager);
 					const finalDetails: ForgeSubagentToolDetails = {
 						...running,
 						status: response.status,

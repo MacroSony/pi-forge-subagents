@@ -126,13 +126,22 @@ export default function piForgeSubagents(pi: ExtensionAPI): ForgeSubagentsExtens
 
 	pi.on("session_shutdown", async () => {
 		lifecycleGeneration++;
-		backgroundTasksFor(runtime).clear();
+		const background = backgroundTasksFor(runtime);
+		// Pi keeps this session's runner valid until shutdown handlers finish, so drain
+		// child work first: runs cancelled by the drain still record their usage here.
+		background.beginShutdown();
 		stopForgeAgentCommand();
 		currentContext = undefined;
 		session?.dispose();
 		session = undefined;
 		stopSettingsContribution();
-		await runtime.dispose();
+		try {
+			await runtime.dispose();
+			// Let terminal callbacks of the drained runs (promise reactions) run first.
+			await new Promise<void>((resolve) => setTimeout(resolve, 0));
+		} finally {
+			background.clear();
+		}
 	});
 
 	pi.registerCommand("subagent", {

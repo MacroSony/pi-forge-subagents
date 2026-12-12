@@ -104,3 +104,38 @@ test("forge_subagent_task result attaches native usage only when it was not alre
 		}
 	}
 });
+
+test("an error thrown after the host wrote the entry does not cause a second, tool-result count", () => {
+	// Pi appends the entry, then a session listener throws from the synchronous notification.
+	const entries = new Map<string, any>([["leaf-0", { type: "message" }]]);
+	let leaf = "leaf-0";
+	const session = { getLeafId: () => leaf, getEntry: (id: string) => entries.get(id) };
+	const writesThenThrows = { appendUsage(record: any) { leaf = "usage-1"; entries.set(leaf, { type: "usage", id: leaf, ...record }); throw new Error("listener failed"); } };
+	assert.equal(appendSubagentUsageEntry(writesThenThrows, { provider: "a", id: "b" }, native, "project:worker", session), true, "already in the session");
+	const throwsFirst = { appendUsage() { throw new Error("not written"); } };
+	assert.equal(appendSubagentUsageEntry(throwsFirst, { provider: "a", id: "b" }, native, "project:worker", session), false, "leaf is the earlier entry, not a match");
+	const writesOtherThenThrows = { appendUsage() { leaf = "other"; entries.set(leaf, { type: "usage", kind: "cache_warm", provider: "a", model: "b", usage: native }); throw new Error("x"); } };
+	assert.equal(appendSubagentUsageEntry(writesOtherThenThrows, { provider: "a", id: "b" }, native, "project:worker", session), false, "a different entry is not ours");
+	assert.equal(appendSubagentUsageEntry(writesThenThrows, { provider: "a", id: "b" }, native, "project:worker"), false, "no session view: an error counts as not written");
+});
+
+test("shutdown drains running children into the closing session, then ignores later completions", async () => {
+	const { runtime, gates } = gatedRuntime();
+	const manager = new ForgeBackgroundTasks(runtime);
+	const ctx = ctxFor();
+	const recorded: string[] = [];
+	const recordUsage = (r: AgentResponse) => { recorded.push(r.runId); return true; };
+	await manager.launch(prepared("run-drained"), ctx, { recordUsage });
+	await manager.launch(prepared("run-late"), ctx, { recordUsage });
+	manager.beginShutdown();
+	await assert.rejects(manager.launch(prepared("run-new"), ctx, { recordUsage }), /shutting down/);
+	gates.get("run-drained")!(response("run-drained", "cancelled"));
+	await tick(); await tick();
+	assert.deepEqual(recorded, ["run-drained"], "a run cancelled by the drain still records usage in the closing session");
+	manager.clear();
+	gates.get("run-late")!(response("run-late"));
+	await tick();
+	assert.deepEqual(recorded, ["run-drained"], "after clear, nothing is written");
+	await manager.launch(prepared("run-next-session"), ctx, { recordUsage });
+	assert.equal(manager.status(ctx, "run-next-session")[0]!.status, "running", "clear() reopens the manager for the next session");
+});

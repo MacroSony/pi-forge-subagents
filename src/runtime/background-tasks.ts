@@ -52,6 +52,8 @@ export type BackgroundUsageRecorder = (response: AgentResponse, profileId: strin
 export class ForgeBackgroundTasks {
 	private readonly tasks = new Map<string, Task>();
 	private epoch = 0;
+	/** Parent session is shutting down: no new launches or wakes, but terminal usage still lands in it. */
+	private closing = false;
 	private readonly runtime: ForgeSubagentRuntime;
 	private readonly limit: number;
 	private readonly pendingNotifications = new Set<string>();
@@ -78,6 +80,7 @@ export class ForgeBackgroundTasks {
 		recordUsage?: BackgroundUsageRecorder;
 	} = {}): Promise<BackgroundTaskStatus> {
 		if (!this.runtime.start) throw new Error("Background execution requires the updated subagent runtime adapter.");
+		if (this.closing) throw new Error("The parent session is shutting down; no new background tasks.");
 		for (const [id, task] of this.tasks) {
 			if (this.tasks.size < this.limit) break;
 			if (task.collected && task.status !== "starting" && task.status !== "running") this.tasks.delete(id);
@@ -198,8 +201,16 @@ export class ForgeBackgroundTasks {
 		return this.view(task, ctx);
 	}
 
-	/** Invalidate results immediately; runtime.dispose() drains actual child work. */
-	clear(): void { this.epoch++; this.clearNotifications(); this.tasks.clear(); }
+	/**
+	 * First shutdown step, before runtime.dispose() drains child work: stop new
+	 * launches and completion wakes, but keep the epoch so runs that end while
+	 * draining (typically cancelled) still record their usage in this session.
+	 * Call clear() after draining.
+	 */
+	beginShutdown(): void { this.closing = true; this.clearNotifications(); }
+
+	/** Invalidate results immediately; later terminal callbacks are ignored. */
+	clear(): void { this.epoch++; this.closing = false; this.clearNotifications(); this.tasks.clear(); }
 
 	private clearNotifications(): void {
 		if (this.notificationTimer !== undefined) clearTimeout(this.notificationTimer);
@@ -208,7 +219,7 @@ export class ForgeBackgroundTasks {
 	}
 
 	private enqueueNotification(task: Task): void {
-		if (!this.notificationDelivery || !task.notifyOnComplete || task.notificationDone || task.collected || task.status === "cancelled") return;
+		if (this.closing || !this.notificationDelivery || !task.notifyOnComplete || task.notificationDone || task.collected || task.status === "cancelled") return;
 		this.pendingNotifications.add(task.id);
 		if (this.notificationTimer !== undefined) return;
 		// One ephemeral tick coalesces simultaneous terminal callbacks. No polling or durable worker.

@@ -8,6 +8,8 @@ import { backgroundTasksFor } from "../runtime/background-tasks.ts";
 import type { ForgeSubagentPreparedRun, ForgeSubagentRunHandle, ForgeSubagentRuntime } from "../runtime/subagent-runtime.ts";
 import { FORGE_THINKING_LEVELS, isForgeThinkingLevel, parseForgeSubagentModel, requestForgeSubagentApproval } from "../tool/forge-subagent.ts";
 import { canonicalProfileId, summarizeProfile } from "../tool/forge-subagent-profiles.ts";
+import { mapForgeSubagentResponseUsage } from "../tool/forge-subagent-usage.ts";
+import { appendSubagentUsageEntry } from "../tool/native-usage.ts";
 import { recordedUsageTaskIds, renderSubagentUsageReport, subagentUsageTasks, usageTaskLabels } from "../usage/report.ts";
 import { trySubagentView, withSubagentDialog } from "../ui/dialog-gate.ts";
 import { plainSubagentText } from "../ui/plain-text.ts";
@@ -25,7 +27,7 @@ export function registerForgeAgentCommand(
 	contextProvider?: () => ExtensionContext | undefined,
 ): () => void {
 	const getArgumentCompletions = createForgeAgentArgumentCompletions(runtime, sessionProvider, contextProvider);
-	const handler = createForgeAgentCommandHandler(runtime, sessionProvider);
+	const handler = createForgeAgentCommandHandler(runtime, sessionProvider, undefined, pi);
 
 	if (!registeredApis.has(pi)) {
 		pi.registerCommand("forge-agent", {
@@ -55,6 +57,8 @@ export function createForgeAgentCommandHandler(
 	runtime: ForgeSubagentRuntime,
 	sessionProvider: () => ForgeHostSession | undefined,
 	onContextUpdate?: (ctx: ExtensionCommandContext) => void,
+	/** The extension API; on Pi 1.8+ human-run subagents record usage through its appendUsage(). */
+	usageHost?: unknown,
 ): RegisteredCommand["handler"] {
 	return async (args, ctx) => {
 		onContextUpdate?.(ctx);
@@ -236,7 +240,9 @@ export function createForgeAgentCommandHandler(
 			if (parsed.background) {
 				const bgManager = backgroundTasksFor(runtime);
 				const targetCwd = prepared.cwd;
-				const status = await bgManager.launch(prepared, ctx);
+				const status = await bgManager.launch(prepared, ctx, {
+					recordUsage: (response, profileId) => appendSubagentUsageEntry(usageHost, response.model, mapForgeSubagentResponseUsage(response).native, profileId, ctx.sessionManager),
+				});
 				prepared = undefined;
 				await showText(ctx, `pi-forge subagent background: ${parsed.profile}`, [
 					`Background task launched: ${status.id}`,
@@ -252,9 +258,12 @@ export function createForgeAgentCommandHandler(
 				return;
 			}
 			const targetCwd = prepared.cwd;
+			const runProfileId = prepared.plan.profile.profileId;
 			const response = await runtime.execute(prepared, ctx, ctx.signal);
 			prepared = undefined;
 			runtime.takeReport?.(response.runId);
+			// Pi 1.8+: a human-run child is billed like any other; older hosts have no command-side ledger.
+			appendSubagentUsageEntry(usageHost, response.model, mapForgeSubagentResponseUsage(response).native, runProfileId, ctx.sessionManager);
 			await showText(ctx, `pi-forge subagent result: ${parsed.profile}`, renderResponse(response, targetCwd));
 		} catch (error) {
 			if (prepared) await runtime.discard(prepared).catch(() => undefined);
@@ -867,7 +876,7 @@ function backgroundDetail(runtime: ForgeSubagentRuntime, ctx: ExtensionCommandCo
 	return [
 		taskStatusText(res.task),
 		res.response ? renderResponse(res.response, res.task.cwd) : `Task has no completed output (${res.task.status}).`,
-		"Note: Native model usage accounting is reserved for tool-result collection; human inspection does not claim usage.",
+		"Note: Human inspection never records usage. On Pi 1.8+ a task's native usage is recorded when it ends; on older hosts it is credited only by model tool-result collection.",
 	].join("\n\n");
 }
 async function showStatus(runtime: ForgeSubagentRuntime, ctx: ExtensionCommandContext, taskId?: string): Promise<void> {
