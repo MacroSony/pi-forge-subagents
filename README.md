@@ -98,7 +98,7 @@ by default; `FORGE_EXPECT_LEGACY_RUNTIME=1` is only for an explicit legacy probe
 
 ## Surfaces
 
-- `forge_subagent_profiles`: model-callable, no-egress discovery of enabled profiles; short text by default, `verbose: true` for more.
+- `forge_subagent_profiles`: model-callable, no-egress discovery of enabled profiles; short text by default, `verbose: true` for more. A missing default model in the local catalog is reported as unavailable. This does not check credentials, change override permissions, or replace execution preflight.
 - `forge_subagent`: model-callable foreground/background delegation, single or batch, with approval or trusted unattended configuration.
 - `forge_subagent_task`: status/inbox/result/cancel, metadata-only contexts listing, and retained-context release.
 - `/forge subagent help|list|backends|config|plan|run|status|result|cancel|contexts|release`: canonical human command lane

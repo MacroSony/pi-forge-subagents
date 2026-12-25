@@ -197,7 +197,7 @@ export default function piForgeSubagents(pi: ExtensionAPI): ForgeSubagentsExtens
 			const enabled = profiles.flatMap((profile) => {
 				const id = canonicalProfileId(profile);
 				const policy = resolveSubagentProfilePolicy(settings, id);
-				return policy.enabled ? [summarizeProfile(profile, policy)] : [];
+				return policy.enabled ? [summarizeProfile(profile, policy, ctx.modelRegistry)] : [];
 			});
 			return renderEmbeddedSummaryText(enabled);
 		},

@@ -937,7 +937,7 @@ async function showList(session: ForgeHostSession, ctx: ExtensionCommandContext)
 	const enabledSummaries = profiles.flatMap((profile) => {
 		const canonicalId = canonicalProfileId(profile);
 		const policy = resolveSubagentProfilePolicy(settings, canonicalId);
-		return policy.enabled ? [summarizeProfile(profile, policy)] : [];
+		return policy.enabled ? [summarizeProfile(profile, policy, ctx.modelRegistry)] : [];
 	});
 
 	if (enabledSummaries.length === 0) {

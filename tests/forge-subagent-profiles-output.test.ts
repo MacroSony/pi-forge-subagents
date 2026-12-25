@@ -205,3 +205,21 @@ test("a real codemode script receives the structured profiles; a direct call kee
 		modelRuntime.unregisterProvider(provider);
 	}
 });
+
+
+test("a host-resolvable profile with a missing default model is diagnosed before launch without checking credentials", async t => {
+	const calls: string[] = [];
+	const registry = { find(provider: string, id: string) { calls.push(`${provider}/${id}`); return undefined; }, getAvailable() { throw new Error("do not probe auth"); } };
+	const opts = { config: { profiles: enabled("worker") }, profiles: [hostProfile("worker"), hostProfile("other")], ctx: { modelRegistry: registry } };
+	const result = await run(t, opts);
+	assert.deepEqual(calls, ["test/vendor/model-x"]);
+	assert.equal(result.data.profiles[0]!.status, "unavailable");
+	assert.match(result.text, /0 ready, 1 unavailable/);
+	assert.match(result.text, /Default model test\/vendor\/model-x is not in this host's model catalog/);
+	assert.equal(result.data.profiles[0]!.diagnostics[0]!.field, "model");
+	const known = await run(t, { ...opts, ctx: { modelRegistry: { find: () => ({}) } } });
+	assert.equal(known.data.profiles[0]!.status, "ready");
+	const broken = await run(t, { ...opts, ctx: { modelRegistry: { find: () => { throw new Error("diagnostic not for display"); } } } });
+	assert.match(broken.text, /Could not check the default model/);
+	assert.doesNotMatch(broken.text, /diagnostic not for display/);
+});

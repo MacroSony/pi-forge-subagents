@@ -151,7 +151,7 @@ export function registerForgeSubagentProfilesTool(
 				summaries = profiles.flatMap((profile) => {
 					const canonicalId = canonicalProfileId(profile);
 					const policy = resolveSubagentProfilePolicy(settings, canonicalId);
-					return policy.enabled ? [summarizeProfile(profile, policy)] : [];
+					return policy.enabled ? [summarizeProfile(profile, policy, ctx.modelRegistry)] : [];
 				});
 			} catch (error) {
 				return result(
@@ -194,7 +194,18 @@ export function canonicalProfileId(profile: ForgeProfileSummary): string {
 export function summarizeProfile(
 	profile: ForgeProfileSummary,
 	policy: ResolvedSubagentProfilePolicy,
+	registry?: Pick<ExtensionContext["modelRegistry"], "find">,
 ): ForgeSubagentProfileSummary {
+	// Only a synchronous catalog lookup: no auth probes or provider calls. Availability
+	// here describes the configured default, never a new grant or an override decision.
+	const { provider, id } = profile.model;
+	const diagnostics = structuredClone(profile.diagnostics ?? []);
+	let missing = false;
+	if (profile.usable && typeof registry?.find === "function") {
+		try { missing = registry.find(provider, id) === undefined; }
+		catch { diagnostics.push({ level: "warning", field: "model", message: "Could not check the default model against the local catalog." }); }
+	}
+	if (missing) diagnostics.push({ level: "error", field: "model", message: `Default model ${provider}/${id} is not in this host's model catalog. Check the profile or refresh the catalog; no automatic fallback.` });
 	return {
 		id: canonicalProfileId(profile),
 		name: profile.name,
@@ -205,8 +216,8 @@ export function summarizeProfile(
 		backend: structuredClone(policy.backend),
 		timeout: structuredClone(policy.timeout),
 		allowAgentModelOverrides: policy.allowAgentModelOverrides === true,
-		status: profile.usable ? "ready" : "unavailable",
-		diagnostics: structuredClone(profile.diagnostics),
+		status: profile.usable && !missing ? "ready" : "unavailable",
+		diagnostics,
 	};
 }
 
