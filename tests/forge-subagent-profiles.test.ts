@@ -170,7 +170,7 @@ test("forge_subagent_profiles discovery shows per-profile override permission fr
 		registerForgeSubagentProfilesTool(pi, () => session);
 		const ctx = { cwd, isProjectTrusted: () => true } as any;
 		const run = async () => {
-			const result = await captured.execute("call", {}, undefined, undefined, ctx);
+			const result = await captured.execute("call", { verbose: true }, undefined, undefined, ctx);
 			const details = result.details as { profiles: ForgeSubagentProfileSummary[]; configWarnings: string[] };
 			return { text: result.content[0].text as string, byId: Object.fromEntries(details.profiles.map((p) => [p.id, p.allowAgentModelOverrides])), details };
 		};
