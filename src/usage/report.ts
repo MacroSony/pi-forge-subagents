@@ -1,5 +1,5 @@
 import type { BackgroundTaskResult } from "../runtime/background-tasks.ts";
-import { getSubagentUsageReceipts, type ForgeSubagentUsageReceipt } from "./receipts.ts";
+import { getSubagentUsageReceipts, unknownUsageTaskIds, type ForgeSubagentUsageReceipt } from "./receipts.ts";
 import { plainSubagentText } from "../ui/plain-text.ts";
 
 type Usage = ForgeSubagentUsageReceipt["usage"];
@@ -14,6 +14,8 @@ function unknownRecords(entries: readonly unknown[]): UnknownRecord[] {
 		const message = entry.message;
 		if (message.role !== "toolResult") return [];
 		const details = record(message.details) ? message.details : {};
+		const unread = unknownUsageTaskIds(details);
+		if (unread.length) return unread.map((taskId) => ({ taskId }));
 		if (details.usageCredited === false || getSubagentUsageReceipts([entry]).length) return [];
 		// A rejected plan/approval or a background launch is not a completed usage record.
 		if (!details.response && !details.forgeNestedUsage && !details.forgeSubagentUsage) return [];
@@ -104,11 +106,14 @@ function recordedDisplaySources(entries: readonly unknown[]): DisplaySource[] {
 		const message = entry.message;
 		if (message.toolName !== "forge_subagent" && message.toolName !== "forge_subagent_task") return [];
 		if (!record(message.details)) return [];
-		const d = message.details;
-		const task = record(d.task) ? d.task : undefined;
-		const executions = [d.execution, task?.execution].filter(record);
 		const localRows = getSubagentUsageReceipts([entry]);
-		return (executions.length ? executions : [undefined]).map((execution) => {
+		// Multi-task collection keeps one task/response pair per item instead of a single top-level pair.
+		const items = Array.isArray(message.details.results) ? message.details.results.filter(record) : [message.details];
+		return items.flatMap((d) => {
+			const task = record(d.task) ? d.task : undefined;
+			const executions = [d.execution, task?.execution].filter(record);
+			return (executions.length ? executions : [undefined]).map((execution) => ({ d, execution }));
+		}).map(({ d, execution }) => {
 			const source = displaySource(d.task, execution, d.response, d.runId);
 			// Direct/wrapped replays may retain different task aliases for the same real run.
 			// Only exact identities in this entry substantiate that link, never a prefix/context handle.

@@ -20,6 +20,8 @@ export interface ForgeSubagentUsageEnvelope {
 	runs: ForgeSubagentUsageReceipt[];
 }
 const KEY = "forgeSubagentUsage";
+/** Task ids whose usage was claimed but cannot be read. Kept beside the envelope so its totals are not taken as complete. */
+const UNKNOWN_KEY = "forgeSubagentUsageUnknown";
 const MAX_PENDING_SCOPES = 1024;
 const MAX_PENDING_RUNS = 8192;
 const MAX_RECEIPTS = 8192;
@@ -66,6 +68,15 @@ function receiptOf(v: unknown): ForgeSubagentUsageReceipt | undefined {
 	const usage = usageOf(v.usage);
 	if (!usage) return;
 	return { runId: v.runId, taskId: v.taskId, ...(text(v.profileId) ? { profileId: v.profileId } : {}), model: { provider: v.model.provider, id: v.model.id }, status: v.status, usage };
+}
+/** Accounting receipt for one collected background run; undefined when its usage is missing or invalid. */
+export function subagentUsageReceipt(task: { id: string; profileId?: string }, response: { runId: string; model: unknown; status: string; usage?: unknown }): ForgeSubagentUsageReceipt | undefined {
+	return receiptOf({ runId: response.runId, taskId: task.id, profileId: task.profileId, model: response.model, status: response.status, usage: response.usage });
+}
+/** Claimed task ids with unreadable usage, recorded by multi-task collection or its wrapper. */
+export function unknownUsageTaskIds(details: unknown): string[] {
+	if (!record(details) || details.usageCredited === false || !Array.isArray(details[UNKNOWN_KEY])) return [];
+	return [...new Set(details[UNKNOWN_KEY].filter(text))];
 }
 function envelopeOf(v: unknown): ForgeSubagentUsageReceipt[] {
 	if (!record(v) || v.schemaVersion !== 1 || !Array.isArray(v.runs)) throw new Error("Unsupported or invalid Forge subagent receipt envelope");
@@ -131,6 +142,8 @@ export function getSubagentUsageReceipts(entries: readonly unknown[]): ForgeSuba
 function sameNested(a: ForgeNestedUsage, b: ForgeNestedUsage | undefined): boolean {
 	return !!b && (["schemaVersion", "requests", "input", "output", "cacheRead", "cacheWrite"] as const).every((key) => a[key] === b[key]);
 }
+/** Standard nested total for these runs, or undefined when any run lacks request/token coverage. */
+export function aggregateSubagentUsage(runs: readonly ForgeSubagentUsageReceipt[]): ForgeNestedUsage | undefined { return aggregate(merge(runs)); }
 function aggregate(runs: readonly ForgeSubagentUsageReceipt[]): ForgeNestedUsage | undefined {
 	const parts = runs.map((r) => mapForgeSubagentUsage(r.usage).nested);
 	if (parts.some((p) => !p)) return; // no guessed request counts for legacy coverage
@@ -153,6 +166,7 @@ export function registerForgeSubagentUsageBridge(pi: ExtensionAPI): () => void {
 	// Object references emitted by child hooks prove forwarding provenance. Mere
 	// numerical equality of an unrelated producer's summary does not prove coverage.
 	const pendingViews = new Map<string, Set<ForgeNestedUsage>>();
+	const pendingUnknown = new Map<string, string[]>();
 	const credited = new Map<string, ForgeSubagentUsageReceipt>();
 	let sessionId: string | undefined;
 	let generation = 0;
@@ -162,7 +176,7 @@ export function registerForgeSubagentUsageBridge(pi: ExtensionAPI): () => void {
 	let inFlightCount = 0;
 	let poisoned = false;
 	let disposed = false;
-	const clear = () => { pending.clear(); pendingViews.clear(); credited.clear(); poisoned = false; sessionId = undefined; generation++; };
+	const clear = () => { pending.clear(); pendingViews.clear(); pendingUnknown.clear(); credited.clear(); poisoned = false; sessionId = undefined; generation++; };
 	const ensureSession = (ctx: any) => {
 		const currentId = ctx.sessionManager.getSessionId();
 		if (sessionId !== currentId) {
@@ -211,9 +225,14 @@ export function registerForgeSubagentUsageBridge(pi: ExtensionAPI): () => void {
 			const own = runsOf(event);
 			const children = pending.get(event.toolCallId) ?? [];
 			const childViews = pendingViews.get(event.toolCallId);
-			pending.delete(event.toolCallId); pendingViews.delete(event.toolCallId);
+			const unknown = [...new Set([...unknownUsageTaskIds(d), ...(pendingUnknown.get(event.toolCallId) ?? [])])];
+			pending.delete(event.toolCallId); pendingViews.delete(event.toolCallId); pendingUnknown.delete(event.toolCallId);
 			const runs = merge([...own, ...children]);
-			if (runs.length === 0) return;
+			if (unknown.length && event.parentToolCallId) {
+				pendingUnknown.set(event.parentToolCallId, [...new Set([...(pendingUnknown.get(event.parentToolCallId) ?? []), ...unknown])]);
+				if (pendingUnknown.size > MAX_PENDING_SCOPES || [...pendingUnknown.values()].reduce((n, ids) => n + ids.length, 0) > MAX_PENDING_RUNS) throw new Error("Forge subagent receipt bridge state exceeded safe limits");
+			}
+			if (runs.length === 0) return unknown.length ? { details: { ...d, [UNKNOWN_KEY]: unknown } } : undefined;
 			if (runs.length > MAX_RECEIPTS) throw new Error("Forge subagent receipt envelope exceeds safe limit");
 			if (d.forgeNestedUsage !== undefined) {
 				const existing = parseForgeNestedUsage(d.forgeNestedUsage);
@@ -232,7 +251,8 @@ export function registerForgeSubagentUsageBridge(pi: ExtensionAPI): () => void {
 				const newCount = runs.filter((r) => !credited.has(r.runId)).length;
 				if (credited.size + newCount > MAX_RECEIPTS) throw new Error("Forge subagent receipt bridge state exceeded safe limits");
 			}
-			const nested = aggregate(root ? runs.filter((r) => !credited.has(r.runId)) : runs);
+			// With an unreadable run in scope no standard total is complete; the envelope still lists the known runs.
+			const nested = unknown.length ? undefined : aggregate(root ? runs.filter((r) => !credited.has(r.runId)) : runs);
 			if (event.parentToolCallId) {
 				pending.set(event.parentToolCallId, merge([...(pending.get(event.parentToolCallId) ?? []), ...runs]));
 				if (nested) {
@@ -247,9 +267,9 @@ export function registerForgeSubagentUsageBridge(pi: ExtensionAPI): () => void {
 			const { forgeNestedUsage: _previous, ...rest } = d;
 			// v1 cannot represent unknown input/output. Keep the complete model
 			// envelope (including requests-only receipts), never invent token zeros.
-			return { details: { ...rest, [KEY]: { schemaVersion: 1, runs } satisfies ForgeSubagentUsageEnvelope, ...(nested ? { forgeNestedUsage: nested } : {}) } };
+			return { details: { ...rest, [KEY]: { schemaVersion: 1, runs } satisfies ForgeSubagentUsageEnvelope, ...(unknown.length ? { [UNKNOWN_KEY]: unknown } : {}), ...(nested ? { forgeNestedUsage: nested } : {}) } };
 		} catch (error) {
-			pending.clear(); pendingViews.clear(); credited.clear(); poisoned = true;
+			pending.clear(); pendingViews.clear(); pendingUnknown.clear(); credited.clear(); poisoned = true;
 			// Hook exceptions are swallowed by Pi; persist an explicit fail-closed marker
 			// and remove unproven standard totals, which Forge would otherwise display.
 			const { forgeNestedUsage: _unproven, ...rest } = d;
