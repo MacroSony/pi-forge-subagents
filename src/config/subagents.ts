@@ -24,6 +24,8 @@ export interface ForgeSubagentSettings {
 	allowAgentInvocationWithoutApproval?: boolean;
 	/** Human opt-in master switch for background completion wakes; defaults false, malformed values fail closed. */
 	notifyOnComplete?: boolean;
+	/** Human opt-in, in addition to notifyOnComplete, for completion messages that contain subagent output; same fail-closed rules. */
+	allowReportDelivery?: boolean;
 	/** Top-level default for agent-supplied per-run model (provider/id) and thinkingLevel overrides. */
 	allowAgentModelOverrides?: boolean;
 	summaryInToolDescription?: boolean;
@@ -79,6 +81,7 @@ export function loadForgeSubagentSettings(ctx: ExtensionContext): ForgeSubagentS
 		summaryInToolDescription: false,
 		allowAgentModelOverrides: false,
 		notifyOnComplete: false,
+		allowReportDelivery: false,
 		profiles: Object.create(null) as Record<string, ForgeSubagentProfileSettings>,
 		profilesSource: Object.create(null) as Record<string, "project" | "global">,
 		warnings: [],
@@ -276,11 +279,10 @@ function applySection(raw: Record<string, unknown>, source: "project" | "global"
 			settings.warnings.push(`pi-forge-subagents: ${source} allowAgentInvocationWithoutApproval must be boolean; set to false.`);
 		}
 	}
-	if (Object.hasOwn(raw, "notifyOnComplete")) {
-		settings.notifyOnComplete = raw.notifyOnComplete === true;
-		if (typeof raw.notifyOnComplete !== "boolean") {
-			settings.warnings.push(`pi-forge-subagents: ${source} notifyOnComplete must be boolean; set to false.`);
-		}
+	for (const key of ["notifyOnComplete", "allowReportDelivery"] as const) {
+		if (!Object.hasOwn(raw, key)) continue;
+		settings[key] = raw[key] === true;
+		if (typeof raw[key] !== "boolean") settings.warnings.push(`pi-forge-subagents: ${source} ${key} must be boolean; set to false.`);
 	}
 	if (Object.hasOwn(raw, "allowAgentModelOverrides")) {
 		if (typeof raw.allowAgentModelOverrides === "boolean") {

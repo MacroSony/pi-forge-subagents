@@ -133,6 +133,7 @@ test("scoped values retain absence as inherit instead of materializing effective
 		allowAgentInvocationWithoutApproval: "disabled",
 		allowAgentModelOverrides: "inherit",
 		notifyOnComplete: "inherit",
+		allowReportDelivery: "inherit",
 		summaryInToolDescription: "inherit",
 		profiles: {
 			"global:reviewer": { enabled: true, backend: "", timeoutMs: "30000", allowAgentModelOverrides: "inherit" },
