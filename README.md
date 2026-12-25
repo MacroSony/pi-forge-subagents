@@ -10,14 +10,16 @@ preparation artifacts out. It never imports main-package internals.
 
 ## Compatibility and release validation
 
-Requires **Forge ^0.5.14** and **pi-subagent-runtime ^0.1.0-beta.5**.
-Both dependency floors are published. Features under the changelog's
-Unreleased heading are source changes, not a claim that npm has been updated.
+Version 0.6.0 requires **Forge ^0.6.0** and **pi-subagent-runtime ^0.1.0-beta.6**.
+Upgrade both extensions together. Tools marked `tools.scriptOnly` are withheld
+from delegated subagents, with a warning; older Forge versions ignore the field.
+On Pi 0.99+, codemode scripts must read returned object fields instead of
+parsing strings. Direct calls still display text.
 
 Pi SDK packages and TypeBox are optional wildcard host peers, not bundled
-runtime dependencies. Development pins are Pi **1.10.0** and TypeBox **1.3.27**.
+runtime dependencies. Development pins are Pi **1.11.0** and TypeBox **1.3.27**.
 The packed real-host/real-child gate also runs against Pi **0.87.0** and
-**1.0.4** with TypeBox **1.3.7**, and Pi **1.5.0**, **1.7.0** and **1.8.0** with TypeBox **1.3.27**. These are tested combinations, not a claim that every Pi
+**1.0.4** with TypeBox **1.3.7**, and Pi **1.5.0**, **1.7.0**, **1.8.0** and **1.10.0** with TypeBox **1.3.27**. These are tested combinations, not a claim that every Pi
 release is supported. Built-in in-process execution requires Pi's ModelRuntime
 and authenticated preparation APIs; peers alone do not certify an older host.
 
@@ -56,7 +58,7 @@ wakes, busy steering/tool ordering, human/per-run opt-outs, read-only pending
 usage, complete task IDs, two-model grouping and native/Forge receipt totals.
 Hosts with codemode also exercise actual child executions through its wrapper;
 older hosts verify direct receipt degradation. The compatibility CI matrix
-runs packed consumers on Pi 0.87.0, 1.0.4, 1.5.0, 1.7.0 and 1.8.0 (TypeBox 1.3.7 for 0.87.0 and 1.0.4, 1.3.27 for the rest), pinning each 1.x host's
+runs packed consumers on Pi 0.87.0, 1.0.4, 1.5.0, 1.7.0, 1.8.0 and 1.10.0 (TypeBox 1.3.7 for 0.87.0 and 1.0.4, 1.3.27 for the rest), pinning each 1.x host's
 own upstream packages to the same version (`PI_TEST_COHERENT_UPSTREAM=1`). These offline fixtures do not
 certify live-provider billing or that remote CI has run.
 

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-24
+
+- Upgrade with Forge 0.6.0 and Runtime 0.1.0-beta.6 or compatible versions. Forge and Subagents now agree on withholding `tools.scriptOnly` tools from delegated tasks, with a warning. Previous Forge versions ignore this restriction.
+- Pin development SDKs to Pi 1.11.0 and retain 1.10.0 in the compatibility matrix.
+
 - Discovery flags profiles whose default model is absent from the host catalog, before a launch is attempted. No provider requests, credentials check or implicit fallback.
 
 - Batches may specify `profileId` solely on individual tasks. Missing profiles fail per item; no implicit first-profile fallback. A failed row without a profile omits `profileId`.

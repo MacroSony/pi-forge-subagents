@@ -1,6 +1,6 @@
 {
   "name": "@zihanw/pi-forge-subagents",
-  "version": "0.5.7",
+  "version": "0.6.0",
   "description": "Optional pi-forge subagent integration: discovers the active pi-forge host through the versioned /subagent host port and owns subagent execution/config.",
   "type": "module",
   "exports": {
@@ -43,14 +43,14 @@
     }
   },
   "dependencies": {
-    "@zihanw/pi-forge": "^0.5.14",
-    "@zihanw/pi-subagent-runtime": "^0.1.0-beta.5"
+    "@zihanw/pi-forge": "^0.6.0",
+    "@zihanw/pi-subagent-runtime": "^0.1.0-beta.6"
   },
   "devDependencies": {
-    "@earendil-works/pi-agent-core": "1.10.0",
-    "@earendil-works/pi-ai": "1.10.0",
-    "@earendil-works/pi-coding-agent": "1.10.0",
-    "@earendil-works/pi-tui": "1.10.0",
+    "@earendil-works/pi-agent-core": "1.11.0",
+    "@earendil-works/pi-ai": "1.11.0",
+    "@earendil-works/pi-coding-agent": "1.11.0",
+    "@earendil-works/pi-tui": "1.11.0",
     "@types/node": "22.20.1",
     "typescript": "6.0.3",
     "typebox": "1.3.27"

@@ -53,9 +53,10 @@ function profile(profileId: string, scope: "project" | "global", overrides: Part
 
 const catalog = [profile("worker", "project"), profile("reviewer", "global")];
 
-test("package requires the Forge 0.5.14 release baseline (Pi 1.10 peers)", () => {
+test("package requires the Forge and Runtime floors for matching tool policy and approval handling", () => {
 	const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-	assert.equal(manifest.dependencies["@zihanw/pi-forge"], "^0.5.14");
+	assert.equal(manifest.dependencies["@zihanw/pi-forge"], "^0.6.0");
+	assert.equal(manifest.dependencies["@zihanw/pi-subagent-runtime"], "^0.1.0-beta.6");
 });
 
 function completeValues(overrides: Record<string, unknown> = {}): Record<string, unknown> {
