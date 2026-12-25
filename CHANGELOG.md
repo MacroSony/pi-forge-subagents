@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Batches may specify `profileId` solely on individual tasks. Missing profiles fail per item; no implicit first-profile fallback. A failed row without a profile omits `profileId`.
+
 - **Breaking for scripts:** `forge_subagent`, `forge_subagent_task` and `forge_subagent_profiles` now declare structured output. Codemode scripts that used to receive a text string receive an object; replace string parsing with field access. The model-facing result of a direct call is still text. Hosts without `outputSchema` support (before Pi 0.99) keep the text and `details`.
 - `forge_subagent` accepts `tasks` (1–32) to launch a background batch in one call, with shared defaults, per-item overrides and a `batchId`. Every item keeps the normal permission checks and approval, and one failed item does not stop the others. There is no queue or retry. Single runs and items also accept a `title`.
 - `forge_subagent_task` adds `inbox`, which lists running and uncollected tasks, and `result` accepts `ids` or `batchId` to collect several finished tasks at once. Usage is still credited once per task.

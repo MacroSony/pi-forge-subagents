@@ -444,7 +444,7 @@ children in one call:
 }
 ```
 
-- The top-level `profileId` is required. Other top-level fields are shared
+- A batch may specify `profileId` per item instead of at the top. An item missing both fails without launching. Single calls still require `profileId`. Other top-level fields are shared
   defaults; an item can override `profileId`, `model`, `thinkingLevel`,
   `timeoutMs`, `cwd` and `keepContext`. `title` at the top names the batch.
 - `continueId` goes on items only. Such an item ignores the shared model,
@@ -521,7 +521,7 @@ if (got.pending) text({ pending: got.pending });
 | Tool | Object |
 | --- | --- |
 | `forge_subagent`, one task | `{ status, profileId, id?, output?, partial?, error?, continuationId?, warnings?, … }`; `id` only for a background launch |
-| `forge_subagent`, `tasks` | `{ batchId, tasks: [{ status, profileId, id?, title?, error?, … }] }`; launch state in input order, no output |
+| `forge_subagent`, `tasks` | `{ batchId, tasks: [{ status, profileId?, id?, title?, error?, … }] }`; launch state in input order, no output |
 | `forge_subagent_task` | `{ action, tasks: [{ id, status, collected, output?, error?, … }], batchId?, pending?, contexts?, released?, status?, error? }`; top-level `status: "failed"` means the whole call failed |
 | `forge_subagent_profiles` | `{ status, approvalMode, approvalUiAvailable, invocationToolAvailable, defaults?, configWarnings, profiles }`; complete regardless of `verbose` |
 
@@ -560,7 +560,7 @@ argument combinations for `forge_subagent` throw.
 }
 ```
 
-- 顶层 `profileId` 必填。其他顶层字段是共用默认值；每项可覆盖 `profileId`、
+- 批量时每项可单独指定 `profileId`，不必重复传顶层默认值。两处都没指定的项不会启动，单任务仍必填。其他顶层字段是共用默认值；每项可覆盖 `profileId`、
   `model`、`thinkingLevel`、`timeoutMs`、`cwd` 和 `keepContext`。顶层 `title` 是整批的名称。
 - `continueId` 只能写在单项里。这样的项不使用共用的模型、思考等级、超时和目录；
   两项不能续接同一个子代理。
@@ -626,7 +626,7 @@ if (got.pending) text({ pending: got.pending });
 | 工具 | 对象 |
 | --- | --- |
 | `forge_subagent` 单任务 | `{ status, profileId, id?, output?, partial?, error?, continuationId?, warnings?, … }`；只有后台启动才有 `id` |
-| `forge_subagent` 传 `tasks` | `{ batchId, tasks: [{ status, profileId, id?, title?, error?, … }] }`；按输入顺序给出启动状态，不含输出 |
+| `forge_subagent` 传 `tasks` | `{ batchId, tasks: [{ status, profileId?, id?, title?, error?, … }] }`；按输入顺序给出启动状态，不含输出 |
 | `forge_subagent_task` | `{ action, tasks: [{ id, status, collected, output?, error?, … }], batchId?, pending?, contexts?, released?, status?, error? }`；顶层 `status: "failed"` 表示整个调用失败 |
 | `forge_subagent_profiles` | `{ status, approvalMode, approvalUiAvailable, invocationToolAvailable, defaults?, configWarnings, profiles }`；内容始终完整，与 `verbose` 无关 |
 

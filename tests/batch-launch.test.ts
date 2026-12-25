@@ -92,6 +92,21 @@ function fixture(t: any, config: Record<string, unknown> = {}) {
 
 const render = (tool: any, result: any, expanded = false) => tool.renderResult(result, { expanded, isPartial: false }, theme).render(120).join("\n");
 
+test("profiles may be entirely per row; never guess a missing profile or launch an unassigned row", async t => {
+	const f = fixture(t);
+	await assert.rejects(f.call({ task: "single" }), /requires profileId/);
+	const result = await f.call({ tasks: [
+		{ profileId: "worker", task: "first" }, { task: "no profile" }, { profileId: "project:worker", task: "third" },
+	] });
+	const rows = result.structuredContent.tasks;
+	assert.deepEqual(rows.map((r: any) => r.status), ["running", "failed", "running"]);
+	assert.deepEqual(f.prepares.map(r => r.task).sort(), ["first", "third"]);
+	assert.equal(result.details.profileId, undefined);
+	assert.equal(rows[1].profileId, undefined);
+	assert.match(rows[1].error, /Missing profileId/);
+	assert.equal(f.launches.length, 2);
+});
+
 test("batch shares top-level fields, applies item overrides and passes batch metadata to the manager", async (t) => {
 	const f = fixture(t);
 	const result = await f.call({

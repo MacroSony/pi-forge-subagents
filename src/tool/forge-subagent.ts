@@ -43,7 +43,7 @@ const ForgeSubagentParameters = Type.Object({
 	continueId: Type.Optional(Type.String({ minLength: 1, description: "Same parent, profile, model, thinking, tools, cwd and timeout only." })),
 	background: Type.Optional(Type.Boolean({ description: "Return a task id immediately. Parent shutdown cancels work." })),
 	notifyOnComplete: Type.Optional(Type.Boolean({ description: "False suppresses any delivery. True cannot override human settings." })),
-	profileId: Type.String({ minLength: 1, description: "Enabled profile ID." }),
+	profileId: Type.Optional(Type.String({ minLength: 1, description: "Required for one task; optional batch default when each item specifies its own profileId." })),
 	task: Type.Optional(Type.String({ minLength: 1, description: "One task. Mutually exclusive with tasks." })),
 	tasks: Type.Optional(Type.Array(ForgeSubagentBatchItem, { minItems: 1, maxItems: MAX_BATCH_TASKS, description: "Independent background launches. Rows override shared fields; continuations inherit their original model, thinking, cwd and timeout." })),
 	title: Type.Optional(Type.String({ minLength: 1, description: "Task or batch label. Rows can have their own titles." })),
@@ -55,20 +55,23 @@ const ForgeSubagentParameters = Type.Object({
 });
 
 type ForgeSubagentParams = Static<typeof ForgeSubagentParameters>;
-type ForgeSubagentRunParams = Omit<ForgeSubagentParams, "task" | "tasks"> & { task: string; batchId?: string };
+type ForgeSubagentRunParams = Omit<ForgeSubagentParams, "task" | "tasks"> & { task: string; profileId: string; batchId?: string };
 
 /** Shared fields under item overrides. A retained child already fixes its run settings, so shared ones do not apply to it. */
 function batchItemParams(params: ForgeSubagentParams, item: Static<typeof ForgeSubagentBatchItem>, batchId: string): ForgeSubagentRunParams {
 	const { task: _task, tasks: _tasks, title: _title, model, thinkingLevel, timeoutMs, cwd, ...shared } = params;
 	const runSettings = item.continueId ? {} : { model, thinkingLevel, timeoutMs, cwd };
 	const overrides = Object.fromEntries(Object.entries(item).filter(([, value]) => value !== undefined)) as typeof item;
-	return { ...shared, ...runSettings, ...overrides, background: true, batchId };
+	const profileId = overrides.profileId ?? shared.profileId;
+	if (!profileId?.trim()) throw new Error("Missing profileId: set it on the batch or this task.");
+	return { ...shared, ...runSettings, ...overrides, profileId, background: true, batchId };
 }
 
 /** Argument-shape errors fail the call itself, like Pi's own schema validation. */
 function assertCallShape(params: ForgeSubagentParams): void {
 	if (params.tasks === undefined) {
 		if (params.task === undefined) throw new Error("Pass task for one subagent or tasks for a background batch.");
+		if (!params.profileId?.trim()) throw new Error("A single task requires profileId.");
 		if (params.delivery === "batch") throw new Error('delivery "batch" requires tasks; use notify, report or silent for a single task.');
 		return;
 	}
@@ -458,7 +461,7 @@ export function registerForgeSubagentTool(
 					const title = shortSubagentTitle(params.title);
 					return launchSubagentBatch({
 						items: params.tasks,
-						profileId: canonicalDelegationProfileId(params.profileId),
+						...(params.profileId ? { profileId: canonicalDelegationProfileId(params.profileId) } : {}),
 						...(title ? { title } : {}),
 						...(params.delivery ? { delivery: params.delivery } : {}),
 						sequential: !loadForgeSubagentSettings(ctx).allowAgentInvocationWithoutApproval,
@@ -472,7 +475,7 @@ export function registerForgeSubagentTool(
 						},
 					});
 				}
-				const result = await runOne({ ...params, task: params.task! }, signal, onUpdate, ctx);
+				const result = await runOne({ ...params, task: params.task!, profileId: params.profileId! }, signal, onUpdate, ctx);
 				return { ...result, structuredContent: singleOutputOf(result.details, textContent(result)) };
 			},
 

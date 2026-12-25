@@ -36,6 +36,7 @@ const singleOutput = Type.Object({
 const batchRow = Type.Object({
 	status: Type.Union([Type.Literal("running"), Type.Literal("failed"), Type.Literal("cancelled")]),
 	...launchFields,
+	profileId: Type.Optional(Type.String()),
 });
 const batchOutput = Type.Object({
 	batchId: Type.String({ description: "Collect with forge_subagent_task." }),
@@ -51,7 +52,7 @@ export type ForgeSubagentBatchOutput = Static<typeof batchOutput>;
 export interface ForgeSubagentBatchDetails {
 	batchId: string;
 	background: true;
-	profileId: string;
+	profileId?: string;
 	title?: string;
 	delivery?: ForgeSubagentDelivery;
 	tasks: Array<Omit<ForgeSubagentBatchRow, "status"> & {
@@ -117,7 +118,7 @@ export interface BatchItem {
 
 export interface BatchRunOptions<T extends BatchItem> {
 	items: readonly T[];
-	profileId: string;
+	profileId?: string;
 	title?: string;
 	delivery?: ForgeSubagentDelivery;
 	/** Interactive approvals: submit in input order, so dialogs appear in that order. */
@@ -136,7 +137,7 @@ export async function launchSubagentBatch<T extends BatchItem>(options: BatchRun
 	const batchId = manager.beginBatch();
 	try {
 		const details: ForgeSubagentBatchDetails = {
-			batchId, background: true, profileId: options.profileId,
+			batchId, background: true, ...(options.profileId ? { profileId: options.profileId } : {}),
 			...(options.title ? { title: options.title } : {}),
 			...(options.delivery ? { delivery: options.delivery } : {}),
 			tasks: items.map((item) => ({ ...rowIdentity(item, options.profileId), status: "pending" as const })),
@@ -166,9 +167,10 @@ export async function launchSubagentBatch<T extends BatchItem>(options: BatchRun
 	}
 }
 
-function rowIdentity(item: BatchItem, sharedProfileId: string): { profileId: string; title?: string } {
+function rowIdentity(item: BatchItem, sharedProfileId?: string): BatchItem {
 	const title = shortSubagentTitle(item.title);
-	return { profileId: canonicalDelegationProfileId(item.profileId ?? sharedProfileId), ...(title ? { title } : {}) };
+	const profileId = item.profileId ?? sharedProfileId;
+	return { ...(profileId ? { profileId: canonicalDelegationProfileId(profileId) } : {}), ...(title ? { title } : {}) };
 }
 
 async function launchRow<T extends BatchItem>(item: T, index: number, options: BatchRunOptions<T>, batchId: string): Promise<ForgeSubagentBatchDetails["tasks"][number]> {
@@ -239,9 +241,9 @@ export function renderSubagentBatch(details: ForgeSubagentBatchDetails, expanded
 		const bad = task.status === "failed";
 		const icon = bad ? "✗" : task.status === "running" ? "↗" : task.status === "pending" ? "●" : "○";
 		const facts = [
-			line(task.title) || line(task.profileId),
+			line(task.title) || line(task.profileId) || "(no profile)",
 			...(task.id ? [line(task.id)] : []),
-			...(expanded && task.title ? [line(task.profileId)] : []),
+			...(expanded && task.title && task.profileId ? [line(task.profileId)] : []),
 			...(expanded && task.model ? [`${line(task.model)} · thinking ${line(task.thinkingLevel ?? "unknown")}`] : []),
 			...(task.id ? [] : [task.status]),
 		].join(" · ");
