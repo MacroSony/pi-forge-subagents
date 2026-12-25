@@ -494,7 +494,7 @@ human `notifyOnComplete` setting (default off).
 - A report is marked as untrusted data, not instructions. Reports are never cut:
   output over 8,000 encoded characters, output that would take one message over
   24,000, and partial, empty or failed results fall back to the ID/status notice.
-- `delivered: true` means Pi accepted the message, not that the output was read,
+- `delivered: true` means the report appeared on this branch (not just queued), not that the output was read,
   checked or collected. If usage was also recorded when the task ended
   (Pi 1.8+), the task leaves the inbox and `batchId` collection, and may be
   evicted when space is needed; until then `result` with its `id` still works.
@@ -603,7 +603,7 @@ argument combinations for `forge_subagent` throw.
 - 父会话空闲时，任何一条消息都可能触发一次模型请求。
 - 报告会标明是不可信数据，不是指令。报告不会被截断：编码后超过 8,000 字符、会使单条消息超过
   24,000 字符，或结果不完整、为空、失败时，改发 ID 和状态通知。
-- `delivered: true` 只表示 Pi 接受了消息，不表示输出已被阅读、核实或领取。如果任务结束时用量也已记录
+- `delivered: true` 表示当前分支历史里已有报告（仅排队不算），不表示输出已被阅读、核实或领取。如果任务结束时用量也已记录
   （Pi 1.8+），该任务会从信箱和 `batchId` 领取中移除，空间不足时可能被清理；清理前仍可用 `id` 调用
   `result` 读取。否则它会一直列出，直到被领取。
 

@@ -974,6 +974,7 @@ async function showConfig(ctx: ExtensionCommandContext): Promise<void> {
 		`Backend: ${settings.backend ?? "(built-in pi-subprocess-readonly)"} (${settings.backendSource ?? "built-in"})`,
 		`Timeout: ${settings.timeoutMs} ms (${settings.timeoutSource})`,
 		`Allow unattended invocation: ${settings.allowAgentInvocationWithoutApproval ? "yes" : "no"}`,
+		`Background reports: ${settings.notifyOnComplete && settings.allowReportDelivery ? "allowed on request" : "disabled"}`,
 		`Background completion notifications: ${settings.notifyOnComplete ? "enabled" : "disabled"} (human master; idle delivery may start a model turn)`,
 		`Summary in tool description: ${settings.summaryInToolDescription ? "yes" : "no"} (${settings.summaryInToolDescriptionSource ?? "built-in"})`,
 		"",

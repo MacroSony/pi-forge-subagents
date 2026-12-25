@@ -21,7 +21,7 @@ export { registerForgeSubagentTool } from "./tool/forge-subagent.ts";
 export { registerForgeSubagentTaskTool } from "./tool/forge-subagent-task.ts";
 export type { ForgeSubagentToolDetails, ForgeSubagentApprovalReceipt } from "./tool/forge-subagent.ts";
 export { registerForgeSubagentProfilesTool } from "./tool/forge-subagent-profiles.ts";
-export type { ForgeSubagentProfileSummary, ForgeSubagentProfilesToolDetails } from "./tool/forge-subagent-profiles.ts";
+export type { ForgeSubagentProfileSummary, ForgeSubagentProfilesToolDetails, ForgeSubagentProfilesOutput } from "./tool/forge-subagent-profiles.ts";
 export { registerForgeAgentCommand } from "./command/forge-agent.ts";
 export { loadForgeSubagentSettings, resolveSubagentProfilePolicy } from "./config/subagents.ts";
 export type { ForgeSubagentSettings, ForgeSubagentProfileSettings, ResolvedSubagentProfilePolicy } from "./config/subagents.ts";

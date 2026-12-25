@@ -108,7 +108,9 @@ function recordedDisplaySources(entries: readonly unknown[]): DisplaySource[] {
 		if (!record(message.details)) return [];
 		const localRows = getSubagentUsageReceipts([entry]);
 		// Multi-task collection keeps one task/response pair per item instead of a single top-level pair.
-		const items = Array.isArray(message.details.results) ? message.details.results.filter(record) : [message.details];
+		const items: Record<string, any>[] = message.toolName === "forge_subagent" && Array.isArray(message.details.tasks)
+			? message.details.tasks.filter(record).map((task: Record<string, any>) => ({ task, runId: task.id }))
+			: Array.isArray(message.details.results) ? message.details.results.filter(record) : [message.details];
 		return items.flatMap((d) => {
 			const task = record(d.task) ? d.task : undefined;
 			const executions = [d.execution, task?.execution].filter(record);

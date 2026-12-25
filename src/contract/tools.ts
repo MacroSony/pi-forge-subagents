@@ -25,7 +25,12 @@ export function negotiateSubagentTools(
 	const sourceNames = Array.isArray(initial) ? names.filter((name) => initial.includes(name)) : names;
 	const stackSelectedToolNames = applyResourcePolicy(sourceNames, policy);
 	const selected = new Set(stackSelectedToolNames);
-	const effective = catalog.filter((tool) => selected.has(tool.name) && toolAllowedByAccess(tool, access));
+	const permitted = catalog.filter((tool) => selected.has(tool.name) && toolAllowedByAccess(tool, access));
+	// A delegated catalog cannot represent a script-only route. Match the host and never promote it to direct.
+	const effective = permitted.filter((tool) => !policy?.scriptOnly?.includes(tool.name));
+	for (const tool of permitted) {
+		if (!effective.includes(tool)) diagnostics.push({ level: "warning", code: "tools.script-only-withheld", path: `tools.scriptOnly.${tool.name}`, message: `Tool ${tool.name} is script-only in this preset and is not available to delegated subagents.` });
+	}
 	const unmatchedAllowPatterns = policy && "allow" in policy
 		? (policy.allow ?? []).filter((pattern) => pattern !== "*" && !names.some((name) => resourcePatternMatches(name, pattern)))
 		: [];
@@ -33,7 +38,7 @@ export function negotiateSubagentTools(
 		diagnostics.push({ level: "warning", code: "tools.unmatched-allow", path: "tools.allow", message: `Tool allow pattern matches no backend tools: ${pattern}` });
 	}
 	for (const tool of catalog) {
-		if (selected.has(tool.name) && !effective.includes(tool)) {
+		if (selected.has(tool.name) && !permitted.includes(tool)) {
 			diagnostics.push({ level: "info", code: "tools.access-filtered", path: `tools.${tool.name}`, message: `Tool ${tool.name} was removed by request access policy.` });
 		}
 	}

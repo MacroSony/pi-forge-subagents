@@ -1,20 +1,14 @@
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Container, Text } from "@earendil-works/pi-tui";
 import type { AgentResponse } from "../contract/index.ts";
 import { renderSubagentCard } from "../ui/subagent-card.ts";
 import { plainSubagentText } from "../ui/plain-text.ts";
 import { Type } from "typebox";
 import type { ForgeHostSession } from "../host/session.ts";
-import { backgroundTasksFor, type ForgeBackgroundTasks, type ForgeContinuationSummary } from "../runtime/background-tasks.ts";
+import { backgroundTasksFor, type ForgeContinuationSummary } from "../runtime/background-tasks.ts";
 import type { ForgeSubagentRuntime } from "../runtime/subagent-runtime.ts";
 import { mapForgeSubagentResponseUsage } from "./forge-subagent-usage.ts";
 import { collectedText, collectTasks, contextRows, errorText, isActive, resultRow, taskResultText, taskRow, TaskToolOutput, type CollectedTask, type InboxTaskStatus } from "./forge-subagent-collect.ts";
-
-/** Batch inbox owned by the background-task manager. */
-interface InboxPort {
-	/** Launch-branch-visible tasks that still need attention: active, or ready and uncollected. */
-	inbox(ctx: ExtensionContext, batchId?: string): InboxTaskStatus[];
-}
 
 const MAX_IDS = 32;
 type Action = TaskToolOutput["action"];
@@ -47,7 +41,7 @@ export function registerForgeSubagentTaskTool(
 	pi.registerTool({
 		name: "forge_subagent_task",
 		label: "Forge Subagent Task",
-		description: "Inspect same-parent background tasks (status, optional id), list tasks still running or waiting for collection (inbox, optional batchId; read-only), collect finished results and their usage once (result with one of: id, ids for up to 32 tasks, or batchId for every ready uncollected task of a batch; running tasks are never collected), cancel a task (cancel, run id), or list retained contexts (contexts: profile/model/thinking/cwd only, no output or usage claim), or release retained in-process context (release, continuation id or finished background task id; running tasks must be cancelled first). Result collection requires the launch branch or its descendant. Background completion notifications are controlled at launch and by the human notifyOnComplete setting; this management tool does not schedule them. Handles expire on parent session shutdown/reload.",
+		description: "Manage this parent’s background tasks. inbox lists running and uncollected work; status includes history. result requires the launch branch or a descendant. contexts lists retained children; release frees one without cancelling work. No handles survive shutdown/reload.",
 		parameters: Type.Object({
 			action: Type.Union([Type.Literal("status"), Type.Literal("inbox"), Type.Literal("result"), Type.Literal("cancel"), Type.Literal("release"), Type.Literal("contexts")]),
 			id: Type.Optional(Type.String({ minLength: 1, description: "Run id for status/result/cancel, continuation or finished task id for release; ignored by contexts." })),
@@ -62,7 +56,7 @@ export function registerForgeSubagentTaskTool(
 			try {
 				if (!sessionProvider()) throw new Error("No Forge host session.");
 				checkSelection(params);
-				const manager = backgroundTasksFor(runtime) as ForgeBackgroundTasks & InboxPort;
+				const manager = backgroundTasksFor(runtime);
 				if (action === "release") {
 					const released = await manager.release(ctx, params.id!);
 					const receipt = { continuationId: released.continuationId, ...(released.taskId ? { taskId: released.taskId } : {}) };

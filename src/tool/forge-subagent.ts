@@ -4,7 +4,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type, type Static } from "typebox";
 import type { AgentResponse, SubagentDiagnostic } from "../contract/index.ts";
 import type { ForgeSubagentPreparedRun, ForgeSubagentRuntime, SubagentBackendExecutionUpdate } from "../runtime/subagent-runtime.ts";
-import { ForgeSubagentOutput, isBatchDetails, launchSubagentBatch, MAX_BATCH_TASKS, renderSubagentBatch, shortSubagentTitle, singleOutputOf, surfacedDiagnostics, type ForgeSubagentBatchDetails, type ForgeSubagentLaunchPort } from "./forge-subagent-batch.ts";
+import { ForgeSubagentOutput, isBatchDetails, launchSubagentBatch, MAX_BATCH_TASKS, renderSubagentBatch, shortSubagentTitle, singleOutputOf, surfacedDiagnostics, type ForgeSubagentBatchDetails } from "./forge-subagent-batch.ts";
 import { mapForgeSubagentResponseUsage } from "./forge-subagent-usage.ts";
 import { appendSubagentUsageEntry, hostRecordsUsageEntries } from "./native-usage.ts";
 import { timedOutNote } from "./timeout-note.ts";
@@ -38,20 +38,20 @@ const ForgeSubagentBatchItem = Type.Object({
 });
 
 const ForgeSubagentParameters = Type.Object({
-	cwd: Type.Optional(Type.String({ minLength: 1, description: "Target working directory. Unattended targets must be inside the parent cwd or an allowedWorkingDirectories root (subdirectories included)." })),
-	keepContext: Type.Optional(Type.Boolean({ description: "Retain the complete in-process child context until explicit release or parent session shutdown." })),
-	continueId: Type.Optional(Type.String({ minLength: 1, description: "Continue an in-process child from this parent session. Profile, model, tools and cwd must remain unchanged." })),
-	background: Type.Optional(Type.Boolean({ description: "Return after approved launch; use forge_subagent_task status/result/cancel. Parent session shutdown cancels the task." })),
-	notifyOnComplete: Type.Optional(Type.Boolean({ description: "Background only, effective only when the human notifyOnComplete opt-in is enabled (off by default): request one completion notification (default true once enabled). The human master switch always wins; false opts this run out. Foreground runs never notify." })),
-	profileId: Type.String({ minLength: 1, description: "ID of a Pi Forge agent profile enabled for subagent delegation." }),
-	task: Type.Optional(Type.String({ minLength: 1, description: "The focused task to delegate to the subagent. Pass either task or tasks." })),
-	tasks: Type.Optional(Type.Array(ForgeSubagentBatchItem, { minItems: 1, maxItems: MAX_BATCH_TASKS, description: `Launch 1-${MAX_BATCH_TASKS} background subagents in one call instead of task. Top-level fields are shared defaults; item fields override them. Items with continueId keep the retained child's model, thinking, timeout and cwd unless the item itself sets them. Items launch independently; a failed item does not stop the others.` })),
-	title: Type.Optional(Type.String({ minLength: 1, description: "Short human-readable label. With tasks it names the batch; give items their own titles." })),
-	delivery: Type.Optional(Type.Union([Type.Literal("silent"), Type.Literal("notify"), Type.Literal("report"), Type.Literal("batch")], { description: "Background only; all but silent need human opt-in. silent: no message. notify: one completion notice per task. report: deliver the bounded report itself (needs a further opt-in, else notify). batch (tasks only): one notice when the whole batch has finished." })),
-	backend: Type.Optional(Type.String({ minLength: 1, description: "Backend ID to execute through (interactive runs only)." })),
-	model: Type.Optional(Type.String({ minLength: 1, description: "Per-run provider/id. Unattended use requires allowAgentModelOverrides; omitted uses profile defaults or retained child settings. Unsupported models fail without fallback." })),
-	thinkingLevel: Type.Optional(Type.Union([...thinkingLevelType], { description: "Per-run thinking level. Same opt-in as model; unsupported levels fail rather than clamp. Retained children cannot change model or thinking." })),
-	timeoutMs: Type.Optional(Type.Integer({ minimum: MIN_SUBAGENT_TIMEOUT_MS, maximum: MAX_SUBAGENT_TIMEOUT_MS, description: `Per-run timeout in milliseconds (${MIN_SUBAGENT_TIMEOUT_MS}-${MAX_SUBAGENT_TIMEOUT_MS}, e.g. 1800000 = 30 min). Omitted uses the profile's configured timeout (see forge_subagent_profiles). A child retained with keepContext keeps the timeout of its first run: omit timeoutMs when continuing (a different value is rejected; start a new child instead). Best-effort host abort; a timed-out result says so explicitly, and includes partial output only if the backend returned any.` })),
+	cwd: Type.Optional(Type.String({ minLength: 1, description: "Unattended: inside the parent cwd or an allowedWorkingDirectories root." })),
+	keepContext: Type.Optional(Type.Boolean({ description: "Retain full in-process history until release or parent shutdown." })),
+	continueId: Type.Optional(Type.String({ minLength: 1, description: "Same parent, profile, model, thinking, tools, cwd and timeout only." })),
+	background: Type.Optional(Type.Boolean({ description: "Return a task id immediately. Parent shutdown cancels work." })),
+	notifyOnComplete: Type.Optional(Type.Boolean({ description: "False suppresses any delivery. True cannot override human settings." })),
+	profileId: Type.String({ minLength: 1, description: "Enabled profile ID." }),
+	task: Type.Optional(Type.String({ minLength: 1, description: "One task. Mutually exclusive with tasks." })),
+	tasks: Type.Optional(Type.Array(ForgeSubagentBatchItem, { minItems: 1, maxItems: MAX_BATCH_TASKS, description: "Independent background launches. Rows override shared fields; continuations inherit their original model, thinking, cwd and timeout." })),
+	title: Type.Optional(Type.String({ minLength: 1, description: "Task or batch label. Rows can have their own titles." })),
+	delivery: Type.Optional(Type.Union([Type.Literal("silent"), Type.Literal("notify"), Type.Literal("report"), Type.Literal("batch")], { description: "Background: silent, notify per task (default), report inline if allowed and short (else notify), or one batch notice after all tasks finish." })),
+	backend: Type.Optional(Type.String({ minLength: 1, description: "Interactive approval only." })),
+	model: Type.Optional(Type.String({ minLength: 1, description: "provider/id; omit for profile or retained default." })),
+	thinkingLevel: Type.Optional(Type.Union([...thinkingLevelType], { description: "Use only a supported level." })),
+	timeoutMs: Type.Optional(Type.Integer({ minimum: MIN_SUBAGENT_TIMEOUT_MS, maximum: MAX_SUBAGENT_TIMEOUT_MS, description: "Best-effort abort in ms; defaults to profile. Omit on continuation to keep original timeout." })),
 });
 
 type ForgeSubagentParams = Static<typeof ForgeSubagentParameters>;
@@ -219,11 +219,9 @@ export function registerForgeSubagentTool(
 ): (ctx: ExtensionContext, isCurrent?: () => boolean) => Promise<void> {
 	let lastSummary: string | undefined;
 
-	// The delivery fields of this port are implemented by ForgeBackgroundTasks.
-	const launchPort = () => backgroundTasksFor(runtime) as unknown as ForgeSubagentLaunchPort;
 	const backgroundUsageNote = () => hostRecordsUsageEntries(pi)
-		? "Model usage is recorded in this session when a run finishes; output is returned only on result collection."
-		: "No result or usage is credited until result collection.";
+		? "Usage is recorded at completion. Use result unless a complete report arrives."
+		: "Collect once with result to record usage, even if a report arrives.";
 
 	/** One prepared, approved and executed (or launched) run; batch items use the same path. */
 	async function runOne(params: ForgeSubagentRunParams, signal: AbortSignal | undefined, onUpdate: AgentToolUpdateCallback<ForgeSubagentToolDetails> | undefined, ctx: ExtensionContext): Promise<AgentToolResult<ForgeSubagentToolDetails>> {
@@ -378,7 +376,7 @@ export function registerForgeSubagentTool(
 			latestDetails = running;
 			if (signal?.aborted) throw new DOMException("Invocation cancelled before launch.", "AbortError");
 			if (params.background) {
-				const launched = await launchPort().launch(prepared, ctx, {
+				const launched = await backgroundTasksFor(runtime).launch(prepared, ctx, {
 					notifyOnComplete: params.notifyOnComplete,
 					...(title ? { title } : {}),
 					...(params.batchId ? { batchId: params.batchId } : {}),
@@ -465,7 +463,7 @@ export function registerForgeSubagentTool(
 						...(params.delivery ? { delivery: params.delivery } : {}),
 						sequential: !loadForgeSubagentSettings(ctx).allowAgentInvocationWithoutApproval,
 						usageNote: backgroundUsageNote(),
-						manager: launchPort(),
+						manager: backgroundTasksFor(runtime),
 						signal, onUpdate,
 						launch: async (item, batchId) => {
 							// No onUpdate: single-run updates carry the prompt.
@@ -541,19 +539,11 @@ export function registerForgeSubagentTool(
 
 function forgeSubagentToolDescription(embedded?: string): string {
 	const lines = [
-		"Delegate a focused task to a Pi Forge agent profile explicitly enabled in subagents.json.",
-		"Multiple forge_subagent calls in one turn run concurrently; interactive approvals are serialized one at a time.",
-		`For several independent background tasks, pass tasks (1-${MAX_BATCH_TASKS} items) in one call: it returns a batchId and one task id per launched item without waiting. Collect with forge_subagent_task.`,
-		embedded
-			? "The enabled profiles are summarized below; run forge_subagent_profiles for full descriptions, diagnostics, and approval mode."
-			: "Use forge_subagent_profiles first when the user has not already specified a profile ID.",
-		"Runs require human approval after exact preparation unless the trusted project explicitly enables unattended agent invocation.",
-		"The child receives only backend-approved tools. Read-only process backends use the invoking user boundary; pi-bwrap-write runs isolated and directly modifies the selected git workspace.",
-		"The optional backend parameter selects the execution backend for interactively approved runs; unattended invocation always uses the configured default backend.",
-		"model (provider/id) and thinkingLevel select per-run settings. Unattended overrides require the trusted allowAgentModelOverrides opt-in; otherwise they are rejected. Omitted fields keep the profile defaults (or a retained child's settings). Unsupported choices fail; no automatic fallback or clamping.",
-		"Use keepContext for same-parent in-process continuation, then continueId with the same profile. Use background to launch without waiting and forge_subagent_task to inspect/collect/cancel; list retained contexts with action contexts and release by context ID or a finished background task ID. Keep the same model/thinking when continuing. Task/context handles are short and session-local; no handles survive parent session shutdown.",
-		"Background completion notifications are off unless the human enables the notifyOnComplete opt-in; when enabled, a background run sends one short custom notification unless notifyOnComplete:false opts it out. Notifications do not collect results or usage; foreground calls never send a duplicate completion notification.",
-		"Use the final report as evidence and do not repeatedly request the same rejected delegation.",
+		"Delegate one task or a background batch. Use forge_subagent_task for inbox, results, cancellation and release.",
+		embedded ? "Profiles below; use forge_subagent_profiles with verbose:true for details." : "Use forge_subagent_profiles first unless the user specified a profile ID.",
+		"Each item needs human approval unless trusted settings allow unattended invocation. Unattended model/thinking overrides need allowAgentModelOverrides; no fallback or clamping.",
+		"Backend tools are restricted, not necessarily sandboxed. pi-bwrap-write modifies the selected workspace. Handles expire with the parent session.",
+		"Messages require notifyOnComplete; inline output also requires allowReportDelivery. Verify reports and do not repeat rejected requests.",
 	].join(" ");
 	return embedded ? `${lines}\n\n${embedded}` : lines;
 }

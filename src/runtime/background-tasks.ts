@@ -1,3 +1,4 @@
+import { subagentUsageReceipt } from "../usage/receipts.ts";
 import { randomBytes } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { isAllowedWorkingDirectory, loadForgeSubagentSettings, resolveSubagentProfilePolicy } from "../config/subagents.ts";
@@ -23,7 +24,7 @@ export interface BackgroundTaskStatus {
 	title?: string;
 	/** Session-local batch the task was launched in. */
 	batchId?: string;
-	/** Pi accepted a message with the complete output. Not collection, and not proof the parent read it. */
+	/** The complete report appeared in this session history. Not collection, and not proof the parent read it. */
 	delivered?: boolean;
 	/** Present only for a terminal task whose retained context is still confirmed alive. */
 	continuationId?: string;
@@ -44,6 +45,8 @@ interface Task extends BackgroundTaskStatus {
 	response?: AgentResponse;
 	notifyOnComplete: boolean;
 	delivery: BackgroundDelivery;
+	/** Queued is NOT delivered. Esc may discard pending steering. */
+	reportId?: string;
 	notificationDone: boolean;
 	unattended: boolean;
 	requiresModelOverridePermission: boolean;
@@ -124,6 +127,7 @@ export class ForgeBackgroundTasks {
 		if (this.closing) throw new Error("The parent session is shutting down; no new background tasks.");
 		const batchId = options.batchId;
 		if (batchId !== undefined && !this.openBatches.has(batchId)) throw new Error("Unknown or already closed background batch.");
+		if (this.tasks.size >= this.limit) this.confirmReports(ctx);
 		// Collected results go first; fully delivered reports only when that is not enough.
 		for (const reclaimable of [(task: Task) => task.collected, handedOff]) {
 			for (const [id, task] of this.tasks) {
@@ -189,7 +193,23 @@ export class ForgeBackgroundTasks {
 		}
 	}
 
+	/** Pi.sendMessage is fire-and-forget. Confirm a whole group with one branch read, never by queue acceptance. */
+	private confirmReports(ctx: ExtensionContext): void {
+		const pending = [...this.tasks.values()].filter(task => task.reportId && this.sameOwner(task, ctx));
+		if (!pending.length) return;
+		const observed = new Set<string>();
+		for (const entry of ctx.sessionManager.getBranch()) {
+			if (entry.type !== "custom_message" || entry.customType !== "forge-subagent-completion") continue;
+			const id = (entry.details as { reportId?: unknown } | undefined)?.reportId;
+			if (typeof id === "string") observed.add(id);
+		}
+		// A sibling branch can share the launch but not the report. Never latch a
+		// previous branch's confirmation into its inbox or capacity decision.
+		for (const task of pending) task.delivered = observed.has(task.reportId!) || undefined;
+	}
+
 	status(ctx: ExtensionContext, id?: string): BackgroundTaskStatus[] {
+		this.confirmReports(ctx);
 		if (id) return [this.view(this.owned(ctx, id), ctx)];
 		return [...this.tasks.values()].filter((task) => this.sameOwner(task, ctx)).map((task) => this.view(task, ctx));
 	}
@@ -199,6 +219,7 @@ export class ForgeBackgroundTasks {
 	 * A delivered report whose usage was not recorded at task end stays listed; only a result claim credits it.
 	 */
 	inbox(ctx: ExtensionContext, batchId?: string): BackgroundTaskStatus[] {
+		this.confirmReports(ctx);
 		return [...this.tasks.values()]
 			.filter((task) => this.sameOwner(task, ctx) && onLaunchBranch(task, ctx) && !task.collected && !handedOff(task) &&
 				(batchId === undefined || task.batchId === batchId))
@@ -239,6 +260,7 @@ export class ForgeBackgroundTasks {
 	}
 
 	result(ctx: ExtensionContext, id: string, claimUsage = true): BackgroundTaskResult {
+		this.confirmReports(ctx);
 		const task = this.owned(ctx, id);
 		// Reading/crediting a result on an unrelated fork would route child output
 		// into the wrong conversation. Status/cancel remain session-wide controls.
@@ -335,15 +357,26 @@ export class ForgeBackgroundTasks {
 			if (eligible.length === 0) return;
 			// One message for everything that is due, so an idle parent starts exactly one turn.
 			const { content, delivered } = completionMessage(eligible, settings.allowReportDelivery === true);
+			// Preserve the Forge ledger for reports that need no result call. The existing
+			// native entry is authoritative; this private receipt never adds Pi usage.
+			const runs = delivered.flatMap(task => {
+				const receipt = task.nativeUsageRecorded && task.response ? subagentUsageReceipt(task, task.response) : undefined;
+				return receipt ? [receipt] : [];
+			});
+			const reportId = delivered.length ? randomBytes(12).toString("hex") : undefined;
 			delivery.pi.sendMessage({
 				customType: "forge-subagent-completion",
 				content,
 				// Display metadata only; SDK convertToLlm forwards content, not details.
-				details: { tasks: eligible.map(({ id, status }) => ({ id, status })) },
+				details: {
+					tasks: eligible.map(({ id, status }) => ({ id, status })),
+					...(reportId ? { reportId } : {}),
+					...(runs.length ? { forgeSubagentUsage: { schemaVersion: 1, runs } } : {}),
+				},
 				display: true,
 			}, ctx.isIdle() ? { triggerTurn: true } : { deliverAs: "steer" });
-			// Only after Pi accepted the message.
-			for (const task of delivered) task.delivered = true;
+			// The session may still abort before consuming this message.
+			for (const task of delivered) task.reportId = reportId;
 		} catch {
 			// Fail closed: invalidated contexts / unavailable SDK delivery must not retry and revive wakes.
 			// Task status/result remain readable through the existing controls.

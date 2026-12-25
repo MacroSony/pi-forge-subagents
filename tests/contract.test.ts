@@ -275,6 +275,11 @@ test("tool negotiation handles tools.initial with single, empty, omitted, allow-
 	assert.deepEqual(initialRead.stackSelectedToolNames, ["read"]);
 	assert.equal(initialRead.diagnostics.length, 0);
 
+	const restricted = negotiateSubagentTools(tools, { initial: ["read", "bash"], scriptOnly: ["bash"] }, fullAccess);
+	assert.deepEqual(restricted.stackSelectedToolNames, ["read", "bash"]);
+	assert.deepEqual(restricted.effectiveToolNames, ["read"]);
+	assert.deepEqual(restricted.diagnostics.map(d => d.code), ["tools.script-only-withheld"]);
+
 	// 2. Explicit empty initial []: zero default tools
 	const emptyInitial = negotiateSubagentTools(tools, { allow: ["*"], initial: [] }, fullAccess);
 	assert.deepEqual(emptyInitial.effectiveToolNames, []);

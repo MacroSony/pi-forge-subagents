@@ -27,15 +27,16 @@ async function run(code: string, usageEntries: boolean) {
 		start: async (prepared: any) => ({ id: prepared.plan.runId, cancel: async () => {}, result: Promise.resolve({ runId: `resp-${prepared.plan.runId}`, model: { provider: "child", id: "model" }, status: "completed", durationMs: 1, usage: structuredClone(usage), output: { text: `OUT-${prepared.plan.runId}`, partial: false } }) }),
 	};
 	const manager = backgroundTasksFor(runtime);
-	(manager as any).inbox = (ctx: any) => manager.status(ctx).filter((task) => !task.collected);
 	const sessionManager = SessionManager.create(cwd, join(cwd, "sessions"));
 	const loader = new DefaultResourceLoader({ cwd, agentDir: join(cwd, "agent"), noSkills: true, noPromptTemplates: true, noThemes: true, systemPrompt: "Synthetic", extensionFactories: [createCodemodeExtension({ models: false }), (pi) => {
 		registerForgeSubagentTaskTool(pi, runtime, () => ({}) as any);
 		registerForgeSubagentUsageBridge(pi);
 		pi.registerTool({ name: "launch_fixture", label: "Launch", description: "Launch fixture tasks", parameters: Type.Object({}), execute: async (_id, _params, _signal, _update, ctx) => {
+			const batchId = manager.beginBatch();
 			for (const id of ["t1", "t2", "t3"]) await manager.launch({ plan: { runId: id, profile: { profileId: "project:worker" } }, cwd, diagnostics: [] } as any, ctx, {
-				recordUsage: (response, profileId) => usageEntries && appendSubagentUsageEntry(pi, response.model, mapForgeSubagentUsage(response.usage).native, profileId, ctx.sessionManager),
+				batchId, recordUsage: (response, profileId) => usageEntries && appendSubagentUsageEntry(pi, response.model, mapForgeSubagentUsage(response.usage).native, profileId, ctx.sessionManager),
 			});
+			manager.endBatch(batchId);
 			await new Promise((resolve) => setTimeout(resolve, 0));
 			return { content: [{ type: "text", text: "launched" }], details: {} };
 		} });
@@ -53,7 +54,7 @@ async function run(code: string, usageEntries: boolean) {
 
 const script = `
 const inbox = await tools.forge_subagent_task({ action: "inbox" });
-const [bulk, single] = await Promise.all([tools.forge_subagent_task({ action: "result", batchId: "b-1" }), tools.forge_subagent_task({ action: "result", id: "t1" })]);
+const [bulk, single] = await Promise.all([tools.forge_subagent_task({ action: "result", batchId: inbox.tasks[0].batchId }), tools.forge_subagent_task({ action: "result", id: "t1" })]);
 const again = await tools.forge_subagent_task({ action: "result", ids: ["t1", "t2", "nope"] });
 text(JSON.stringify({ inbox: inbox.tasks.map((t) => t.id), bulk: bulk.tasks.map((t) => t.output), credited: [...bulk.tasks, ...single.tasks, ...again.tasks].filter((t) => t.usageCredited).length, again: again.tasks.map((t) => t.status) }));`;
 

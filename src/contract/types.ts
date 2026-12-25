@@ -69,7 +69,7 @@ export type PromptResourcePolicy =
 	| { allow?: string[]; deny?: never }
 	| { allow?: never; deny?: string[] };
 
-export type PromptToolPolicy = PromptResourcePolicy & { initial?: string[] };
+export type PromptToolPolicy = PromptResourcePolicy & { initial?: string[]; scriptOnly?: string[] };
 
 export interface PromptStack {
 	id: string;

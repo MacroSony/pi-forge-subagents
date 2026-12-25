@@ -41,6 +41,7 @@ export const ForgeSubagentProfilesOutputSchema = Type.Object({
 	invocationToolAvailable: Type.Boolean({ description: "Whether forge_subagent is in the active tools." }),
 	approvalMode: Type.Union([Type.Literal("interactive"), Type.Literal("unattended-config")]),
 	approvalUiAvailable: Type.Boolean({ description: "Whether a human can be asked here. Interactive runs are refused without it." }),
+	delivery: Type.Optional(Type.Object({ notifications: Type.Boolean(), reports: Type.Boolean() }, { description: "Effective background notification and report opt-ins." })),
 	defaults: Type.Optional(Type.Object({ backend: BackendSchema, timeout: TimeoutSchema }, { description: "Settings a profile gets unless it sets its own; each profile already lists its effective values." })),
 	configWarnings: Type.Array(Type.String()),
 	profiles: Type.Array(ProfileOutputSchema, { description: "Profiles enabled for delegation, including unavailable ones." }),
@@ -66,6 +67,7 @@ export interface ForgeSubagentProfilesToolDetails {
 	status: "completed" | "disabled";
 	invocationToolAvailable: boolean;
 	approvalMode: "interactive" | "unattended-config";
+	delivery?: { notifications: boolean; reports: boolean };
 	defaultBackend?: { id: string; source: string };
 	timeout: { milliseconds: number; source: string };
 	configWarnings: string[];
@@ -127,6 +129,7 @@ export function registerForgeSubagentProfilesTool(
 
 			const settings = loadForgeSubagentSettings(ctx);
 			const invocationToolAvailable = pi.getActiveTools().includes("forge_subagent");
+			const delivery = { notifications: !!settings.notifyOnComplete, reports: !!settings.notifyOnComplete && !!settings.allowReportDelivery };
 			const approvalMode = settings.allowAgentInvocationWithoutApproval ? "unattended-config" : "interactive";
 			const defaultBackend = settings.backend
 				? { id: settings.backend, source: settings.backendSource ?? "global" }
@@ -166,11 +169,12 @@ export function registerForgeSubagentProfilesTool(
 			}
 
 			return result(
-				params?.verbose === true
+				(params?.verbose === true
 					? renderProfileCatalog(summaries, invocationToolAvailable, approvalMode, configWarnings, defaultBackend, timeout, approvalUiAvailable)
-					: renderProfileOverview(summaries, invocationToolAvailable, approvalMode, configWarnings, defaultBackend, timeout, approvalUiAvailable),
+					: renderProfileOverview(summaries, invocationToolAvailable, approvalMode, configWarnings, defaultBackend, timeout, approvalUiAvailable)) + `\nBackground: ${delivery.reports ? "notifications + reports allowed" : delivery.notifications ? "notifications only" : "silent (notifications disabled)"}.`,
 				{
 					status: "completed",
+					delivery,
 					invocationToolAvailable,
 					approvalMode,
 					defaultBackend,
@@ -223,6 +227,7 @@ function profilesOutput(details: ForgeSubagentProfilesToolDetails, approvalUiAva
 		invocationToolAvailable: details.invocationToolAvailable,
 		approvalMode: details.approvalMode,
 		approvalUiAvailable,
+		...(details.delivery ? { delivery: { ...details.delivery } } : {}),
 		// Without a default backend the settings were never read, so there are no effective defaults to report.
 		...(details.defaultBackend ? { defaults: { backend: { ...details.defaultBackend }, timeout: { ...details.timeout } } } : {}),
 		configWarnings: [...details.configWarnings],

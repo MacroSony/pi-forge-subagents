@@ -7,7 +7,6 @@ import { Check } from "typebox/value";
 import type { AgentResponse } from "../src/contract/index.ts";
 import { backgroundTasksFor } from "../src/runtime/background-tasks.ts";
 import type { ForgeSubagentPreparedRun, ForgeSubagentRuntime } from "../src/runtime/subagent-runtime.ts";
-import type { ForgeSubagentLaunchPort } from "../src/tool/forge-subagent-batch.ts";
 import { registerForgeSubagentTool } from "../src/tool/forge-subagent.ts";
 
 const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text } as any;
@@ -60,12 +59,13 @@ function fixture(t: any, config: Record<string, unknown> = {}) {
 		},
 		dispose: async () => {},
 	} as unknown as ForgeSubagentRuntime;
-	// The delivery lane owns batch bookkeeping; observe the port around the real launch table.
-	const manager = backgroundTasksFor(runtime) as unknown as ForgeSubagentLaunchPort & { clear(): void };
+	// Observe lifecycle boundaries without replacing the real batch bookkeeping.
+	const manager = backgroundTasksFor(runtime);
 	const launch = manager.launch.bind(manager);
 	manager.launch = async (prepared, ctx, options) => { launches.push(options); return launch(prepared, ctx, options); };
-	manager.beginBatch = () => { events.push("begin"); return "b-1"; };
-	manager.endBatch = (id) => { events.push(`end ${id}`); };
+	const begin = manager.beginBatch.bind(manager), end = manager.endBatch.bind(manager);
+	manager.beginBatch = () => { events.push("begin"); return begin(); };
+	manager.endBatch = (id) => { events.push(`end ${id}`); end(id); };
 	let tool: any;
 	const pi = { registerTool: (value: any) => { tool = value; } } as any;
 	registerForgeSubagentTool(pi, runtime, { sessionProvider: () => ({}) as any });
@@ -126,21 +126,21 @@ test("batch shares top-level fields, applies item overrides and passes batch met
 	assert.equal(options["PROMPT-THREE"], undefined);
 	assert.equal(rows[0].title, "First");
 	assert.equal(rows[1].model, "mock/own");
-	assert.equal(result.structuredContent.batchId, "b-1");
+	assert.match(result.structuredContent.batchId, /^b-/);
 	assert.equal(result.details.title, "Review sweep");
 
 	assert.equal(f.launches.length, 3);
 	for (const launch of f.launches) {
-		assert.equal(launch.batchId, "b-1"); assert.equal(launch.delivery, "batch");
+		assert.equal(launch.batchId, result.structuredContent.batchId); assert.equal(launch.delivery, "batch");
 		assert.equal(launch.notifyOnComplete, false); assert.equal(launch.unattended, true);
 	}
 	assert.equal(f.launches[0].title, "First");
 	assert.equal("title" in f.launches[1], false, "the batch title is not copied onto items");
 	assert.equal(f.events[0], "begin");
-	assert.equal(f.events.at(-1), "end b-1");
+	assert.match(f.events.at(-1)!, /^end b-/);
 	assert.equal(f.events.filter((event) => event.startsWith("end")).length, 1);
 	assert.doesNotMatch(JSON.stringify(result), /PROMPT-|SYSTEM SECRET/);
-	assert.match(result.content[0].text, /^Batch b-1: 3\/4 background subagents launched\./);
+	assert.match(result.content[0].text, /^Batch b-[a-z0-9-]+: 3\/4 background subagents launched\./);
 });
 
 test("item failures are isolated, grouped in text, and the batch is always unsealed", async (t) => {
@@ -158,7 +158,7 @@ test("item failures are isolated, grouped in text, and the batch is always unsea
 	assert.match(rows[6].error, /item #6 already continues c-1/);
 	assert.ok(rows.every((row: any) => (row.id !== undefined) === (row.status === "running")));
 	assert.match(result.content[0].text, /#4, #5 failed: .*not enabled/);
-	assert.equal(f.events.at(-1), "end b-1");
+	assert.match(f.events.at(-1)!, /^end b-/);
 	assert.equal(updates.length, 7);
 	assert.ok(updates.every((update) => render(f.tool, update).length > 0));
 	assert.equal(updates.at(0).details.tasks.length, 7);
@@ -168,7 +168,7 @@ test("item failures are isolated, grouped in text, and the batch is always unsea
 	assert.match(none.content[0].text, /0\/2 background subagents launched/);
 	assert.match(none.content[0].text, /#1, #2 failed: .*limit reached/);
 	assert.doesNotMatch(none.content[0].text, /Collect with/);
-	assert.equal(f.events.at(-1), "end b-1");
+	assert.match(f.events.at(-1)!, /^end b-/);
 });
 
 test("interactive batches approve every item separately, in input order", async (t) => {
@@ -200,7 +200,7 @@ test("cancelling the call stops further submissions but reports the ones already
 	assert.deepEqual(result.structuredContent.tasks.map((row: any) => row.status), ["running", "cancelled", "cancelled"]);
 	assert.equal(f.prepares.length, 1);
 	assert.match(result.content[0].text, /already launched keep running/);
-	assert.equal(f.events.at(-1), "end b-1");
+	assert.match(f.events.at(-1)!, /^end b-/);
 });
 
 test("argument-shape errors are thrown before any batch or preparation starts", async (t) => {

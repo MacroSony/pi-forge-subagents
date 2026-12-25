@@ -102,6 +102,7 @@ test("structured output carries effective settings and complete profile data", a
 		profiles: [hostProfile("worker", { description: LONG }), hostProfile("pinned")],
 	});
 	assert.deepEqual(data.defaults, { backend: { id: "pi-subprocess-readonly", source: "built-in" }, timeout: { milliseconds: 60_000, source: "built-in" } });
+	assert.deepEqual(data.delivery, { notifications: false, reports: false });
 	assert.equal(data.profiles[0]!.description, LONG);
 	assert.deepEqual(data.profiles[1], {
 		id: "project:pinned", status: "ready", model: { provider: "test", id: "vendor/model-x" }, thinkingLevel: "high", promptStack: null,
@@ -109,7 +110,7 @@ test("structured output carries effective settings and complete profile data", a
 		allowAgentModelOverrides: false, modelOverrides: "not-allowed", diagnostics: [],
 	});
 	assert.equal(data.profiles[0]!.modelOverrides, "allowed");
-	assert.deepEqual(Object.keys(result.details).sort(), ["approvalMode", "configWarnings", "defaultBackend", "invocationToolAvailable", "profiles", "status", "timeout"]);
+	assert.deepEqual(Object.keys(result.details).sort(), ["approvalMode", "configWarnings", "defaultBackend", "delivery", "invocationToolAvailable", "profiles", "status", "timeout"]);
 });
 
 test("interactive mode reports overrides as needing approval whatever the unattended grant", async (t) => {

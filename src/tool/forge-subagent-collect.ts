@@ -6,7 +6,7 @@ import { mapForgeSubagentResponseUsage, type ForgeNativePiUsage } from "./forge-
 import { timedOutNote } from "./timeout-note.ts";
 
 /** Batch fields are supplied by the background-task manager; older snapshots omit them. */
-export type InboxTaskStatus = BackgroundTaskStatus & { batchId?: string; delivered?: boolean };
+export type InboxTaskStatus = BackgroundTaskStatus;
 
 const TaskRow = Type.Object({
 	id: Type.String(),

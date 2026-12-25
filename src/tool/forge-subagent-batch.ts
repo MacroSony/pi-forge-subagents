@@ -1,11 +1,10 @@
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
-import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
+import type { Theme } from "@earendil-works/pi-coding-agent";
 import { Container, Text } from "@earendil-works/pi-tui";
 import { Type, type Static } from "typebox";
 import { canonicalDelegationProfileId } from "../config/subagents.ts";
 import type { SubagentDiagnostic } from "../contract/index.ts";
-import type { BackgroundTaskStatus, ForgeBackgroundTasks } from "../runtime/background-tasks.ts";
-import type { ForgeSubagentPreparedRun } from "../runtime/subagent-runtime.ts";
+import type { BackgroundDelivery as ForgeSubagentDelivery, ForgeBackgroundTasks } from "../runtime/background-tasks.ts";
 import type { SubagentExecutionDisplay } from "../ui/execution-display.ts";
 import { plainSubagentText } from "../ui/plain-text.ts";
 import type { ForgeSubagentToolDetails } from "./forge-subagent.ts";
@@ -15,20 +14,7 @@ const MAX_TITLE_CHARS = 100;
 const MAX_ROW_ERROR_CHARS = 600;
 const MAX_COLLAPSED_ROWS = 8;
 
-export type ForgeSubagentDelivery = "silent" | "notify" | "report" | "batch";
-
-type LaunchOptions = NonNullable<Parameters<ForgeBackgroundTasks["launch"]>[2]>;
-/** The background-manager surface this tool launches through (see ForgeBackgroundTasks). */
-export interface ForgeSubagentLaunchPort {
-	launch(prepared: ForgeSubagentPreparedRun, ctx: ExtensionContext, options: LaunchOptions & {
-		title?: string;
-		batchId?: string;
-		delivery?: ForgeSubagentDelivery;
-	}): Promise<BackgroundTaskStatus>;
-	/** Opens a batch that cannot settle until endBatch, even if its first tasks finish early. */
-	beginBatch(): string;
-	endBatch(batchId: string): void;
-}
+type ForgeSubagentLaunchPort = Pick<ForgeBackgroundTasks, "beginBatch" | "endBatch">;
 
 const launchFields = {
 	profileId: Type.String(),
@@ -103,8 +89,8 @@ export function singleOutputOf(details: ForgeSubagentToolDetails, text: string):
 		: "reason" in response ? response.reason
 		: "reachedLimit" in response ? `Limit reached: ${response.reachedLimit}.` : undefined;
 	// Preparation errors already quote their diagnostics.
-	const warnings = surfacedDiagnostics(details.diagnostics).map((diagnostic) => diagnostic.message)
-		.filter((message) => !failure?.includes(message));
+	const warnings = [...new Set(surfacedDiagnostics(details.diagnostics).map(diagnostic => diagnostic.message))]
+		.filter(message => !failure?.includes(message));
 	if (response?.effectiveToolIds?.length === 0) warnings.push("The subagent ran with no tools.");
 	// Every settled result carries a terminal status, or "running" for an accepted background launch.
 	const status = (response?.status ?? (launched || details.status === "cancelled" ? details.status : "failed")) as ForgeSubagentSingleOutput["status"];

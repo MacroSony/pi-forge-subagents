@@ -3,7 +3,7 @@ import test from "node:test";
 import { Value } from "typebox/value";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AgentResponse } from "../src/contract/index.ts";
-import { backgroundTasksFor, type BackgroundTaskStatus } from "../src/runtime/background-tasks.ts";
+import { backgroundTasksFor } from "../src/runtime/background-tasks.ts";
 import type { ForgeSubagentPreparedRun, ForgeSubagentRunHandle, ForgeSubagentRuntime } from "../src/runtime/subagent-runtime.ts";
 import { TaskToolOutput } from "../src/tool/forge-subagent-collect.ts";
 import { registerForgeSubagentTaskTool } from "../src/tool/forge-subagent-task.ts";
@@ -22,7 +22,7 @@ function response(runId: string, extra: Record<string, unknown> = {}): AgentResp
 	return { schemaVersion: 1, requestId: `req-${runId}`, runId: `resp-${runId}`, backendId: "pi-inprocess", model: { provider: "p", id: "m" }, status: "completed", durationMs: 1, effectiveToolIds: [], artifacts: [], output: { text: `OUT-${runId}`, partial: false }, usage: structuredClone(usage), ...extra } as unknown as AgentResponse;
 }
 
-/** Real manager; only the batch inbox is a fixture, so this file does not depend on the manager's own batch bookkeeping. */
+/** Real batch lifecycle with manually completed child handles. */
 function harness() {
 	const gates = new Map<string, (value: AgentResponse) => void>();
 	const runtime = {
@@ -33,21 +33,13 @@ function harness() {
 		start: async (p: ForgeSubagentPreparedRun): Promise<ForgeSubagentRunHandle> => ({ id: p.plan.runId, result: new Promise((resolve) => gates.set(p.plan.runId, resolve)), cancel: async () => undefined }),
 	} as unknown as ForgeSubagentRuntime;
 	const manager = backgroundTasksFor(runtime);
-	const batches = new Map<string, string>();
-	const inboxCalls: unknown[] = [];
-	(manager as any).inbox = (ctx: ExtensionContext, batchId?: string): BackgroundTaskStatus[] => {
-		inboxCalls.push(batchId);
-		return manager.status(ctx).filter((task) => !task.collected && (!batchId || batches.get(task.id) === batchId))
-			.map((task) => ({ ...task, ...(batches.has(task.id) ? { batchId: batches.get(task.id) } : {}) }));
-	};
 	let tool: any;
 	registerForgeSubagentTaskTool({ registerTool: (value: unknown) => { tool = value; } } as any, runtime, () => ({}) as any);
 	const launch = async (id: string, options: { batchId?: string; ctx?: ExtensionContext; recorded?: boolean } = {}) => {
-		if (options.batchId) batches.set(id, options.batchId);
 		await manager.launch({
 			plan: { runId: id, profile: { profileId: "project:worker" }, backendId: "pi-inprocess", model: { provider: "p", id: "m" }, thinkingLevel: "high" },
 			request: { input: { text: `Title ${id}` } }, cwd: "/target", diagnostics: [],
-		} as unknown as ForgeSubagentPreparedRun, options.ctx ?? ctxFor(), { recordUsage: () => options.recorded ?? false });
+		} as unknown as ForgeSubagentPreparedRun, options.ctx ?? ctxFor(), { batchId: options.batchId, recordUsage: () => options.recorded ?? false });
 	};
 	const finish = async (id: string, extra?: Record<string, unknown>) => { gates.get(id)!(response(id, extra)); await tick(); };
 	const call = async (params: unknown, ctx = ctxFor()) => {
@@ -56,22 +48,23 @@ function harness() {
 		assert.deepEqual(JSON.parse(JSON.stringify(result.structuredContent)), result.structuredContent, "structured output is plain JSON");
 		return result;
 	};
-	return { manager, launch, finish, call, inboxCalls, tool: () => tool };
+	return { manager, launch, finish, call, tool: () => tool };
 }
 const entry = (result: any) => ({ type: "message", message: { role: "toolResult", toolName: "forge_subagent_task", details: result.details } });
 const collected = (h: ReturnType<typeof harness>) => h.manager.status(ctxFor()).filter((task) => task.collected).map((task) => task.id);
 
 test("inbox lists active and ready tasks, narrows by batch, and claims nothing", async () => {
 	const h = harness();
-	await h.launch("t1", { batchId: "b-1" }); await h.launch("t2", { batchId: "b-1" }); await h.launch("t3");
+	const batchId = h.manager.beginBatch();
+	await h.launch("t1", { batchId }); await h.launch("t2", { batchId }); await h.launch("t3");
+	h.manager.endBatch(batchId);
 	await h.finish("t1");
 	const all = await h.call({ action: "inbox" });
-	assert.deepEqual(all.structuredContent.tasks.map((t: any) => [t.id, t.status, t.collected, t.batchId]), [["t1", "completed", false, "b-1"], ["t2", "running", false, "b-1"], ["t3", "running", false, undefined]]);
+	assert.deepEqual(all.structuredContent.tasks.map((t: any) => [t.id, t.status, t.collected, t.batchId]), [["t1", "completed", false, batchId], ["t2", "running", false, batchId], ["t3", "running", false, undefined]]);
 	assert.match(all.content[0].text, /^1 ready, 2 active\./);
-	const batch = await h.call({ action: "inbox", batchId: "b-1" });
+	const batch = await h.call({ action: "inbox", batchId });
 	assert.deepEqual(batch.structuredContent.tasks.map((t: any) => t.id), ["t1", "t2"]);
-	assert.equal(batch.structuredContent.batchId, "b-1");
-	assert.deepEqual(h.inboxCalls, [undefined, "b-1"]);
+	assert.equal(batch.structuredContent.batchId, batchId);
 	assert.doesNotMatch(JSON.stringify([all, batch]), /OUT-|"usage"/);
 	assert.deepEqual(collected(h), []);
 	assert.match((await h.call({ action: "inbox", batchId: "b-none" })).content[0].text, /Nothing running or waiting for collection in batch b-none/);
@@ -102,16 +95,18 @@ test("result ids isolates unknown, other-branch and running tasks, and claims on
 
 test("result batchId collects ready uncollected tasks and reports the rest as pending", async () => {
 	const h = harness();
-	for (const id of ["t1", "t2", "t3"]) await h.launch(id, { batchId: "b-1" });
-	await h.launch("other", { batchId: "b-2" });
+	const batchId = h.manager.beginBatch(), other = h.manager.beginBatch();
+	for (const id of ["t1", "t2", "t3"]) await h.launch(id, { batchId });
+	await h.launch("other", { batchId: other });
+	h.manager.endBatch(batchId); h.manager.endBatch(other);
 	await h.finish("t1"); await h.finish("t2"); await h.finish("other");
 	await h.call({ action: "result", id: "t1" });
-	const first = await h.call({ action: "result", batchId: "b-1" });
+	const first = await h.call({ action: "result", batchId });
 	assert.deepEqual(first.structuredContent.tasks.map((t: any) => t.id), ["t2"]);
 	assert.deepEqual(first.structuredContent.pending, ["t3"]);
-	const none = await h.call({ action: "result", batchId: "b-1" });
+	const none = await h.call({ action: "result", batchId });
 	assert.deepEqual(none.structuredContent.tasks, []); assert.equal(none.usage, undefined); assert.equal(none.details.usageCredited, false);
-	assert.match(none.content[0].text, /No ready uncollected tasks in batch b-1\.\n\nStill active, not collected: t3/);
+	assert.match(none.content[0].text, /No ready uncollected tasks in batch b-[a-z0-9-]+\.\n\nStill active, not collected: t3/);
 	assert.deepEqual(collected(h).sort(), ["t1", "t2"]);
 });
 

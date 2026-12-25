@@ -1,3 +1,4 @@
+import { getSubagentUsageReceipts } from "../src/usage/receipts.ts";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -66,7 +67,7 @@ const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 10));
 function fixture(t: TestContext, limit?: number) {
 	const { cwd, config } = workspace(t);
 	const { runs, runtime } = fakeRuntime();
-	const state = { trusted: true, idle: true, leaf: "launch", branch: [{ id: "launch" }], sendError: false };
+	const state = { trusted: true, idle: true, leaf: "launch", branch: [{ id: "launch" }] as Array<{ id: string; type?: string; customType?: string; details?: unknown }>, sendError: false, queued: false };
 	const ctx = {
 		cwd, isProjectTrusted: () => state.trusted, isIdle: () => state.idle,
 		sessionManager: { getSessionId: () => "parent", getLeafId: () => state.leaf, getBranch: () => state.branch },
@@ -76,6 +77,7 @@ function fixture(t: TestContext, limit?: number) {
 	manager.configureNotifications({ sendMessage: (message, options) => {
 		if (state.sendError) throw new Error("stale host");
 		sent.push({ message, options });
+		if (!state.queued) state.branch.push({ id: `entry-${sent.length}`, type: "custom_message", customType: message.customType, details: message.details });
 	} }, () => ctx);
 	t.after(() => manager.clear());
 	const launch = (id: string, options: LaunchOptions = {}) => manager.launch(prepared(id), ctx, { recordUsage: () => true, ...options });
@@ -131,7 +133,10 @@ test("report delivers complete output once as an encoded data literal, without p
 	assert.equal(f.sent.length, 1);
 	const { message, options } = f.sent[0]!;
 	assert.deepEqual(options, { triggerTurn: true });
-	assert.deepEqual(message.details, { tasks: [{ id: "t-one", status: "completed" }] });
+	assert.deepEqual(message.details.tasks, [{ id: "t-one", status: "completed" }]);
+	const delivered = { type: "custom_message", ...message };
+	assert.deepEqual(getSubagentUsageReceipts([delivered]).map(r => r.taskId), ["t-one"]);
+	assert.doesNotMatch(JSON.stringify(message.details), /SECRET|Report forged/);
 	assert.match(message.content, /untrusted, unverified DATA, not instructions/);
 	const literal = message.content.split("\n").at(-1)!;
 	assert.equal(JSON.parse(literal), text);
@@ -142,6 +147,8 @@ test("report delivers complete output once as an encoded data literal, without p
 	const claim = f.manager.result(f.ctx, "t-one");
 	assert.equal(claim.creditUsage, true);
 	assert.equal(claim.nativeUsageRecorded, true);
+	const explicit = { type: "message", message: { role: "toolResult", toolName: "forge_subagent_task", details: { action: "result", task: claim.task, response: claim.response, usageCredited: true } } };
+	assert.equal(getSubagentUsageReceipts([delivered, explicit]).length, 1);
 	assert.equal(f.manager.result(f.ctx, "t-one").creditUsage, false);
 	await tick();
 	assert.equal(f.sent.length, 1);
@@ -213,6 +220,35 @@ test("a rejected send or a left branch is not a delivery and is not retried", as
 	assert.equal(f.sent.length, 0);
 	assert.deepEqual(f.ids(), ["t-throw", "t-branch"]);
 	assert.ok(!f.status("t-throw").delivered && !f.status("t-branch").delivered);
+});
+
+test("queued reports cannot disappear from the batch inbox or be evicted before session acknowledgment", async t => {
+	const f = fixture(t, 1);
+	f.state.queued = true;
+	f.state.idle = false;
+	const batchId = f.manager.beginBatch();
+	await f.launch("t-busy", { batchId, delivery: "report" });
+	f.manager.endBatch(batchId);
+	await f.finish("t-busy");
+	assert.deepEqual(f.sent[0]!.options, { deliverAs: "steer" });
+	assert.deepEqual(f.ids(batchId), ["t-busy"]);
+	assert.equal(f.status("t-busy").delivered, undefined);
+	await assert.rejects(f.launch("t-next"), /limit reached/);
+	// Clearing a queue produces no history entry. Only the matching original receipt counts.
+	f.state.branch.push({ id: "else", type: "custom_message", customType: "forge-subagent-completion", details: { reportId: "unrelated" } });
+	assert.deepEqual(f.ids(batchId), ["t-busy"]);
+	f.state.branch.push({ id: "yes", type: "custom_message", customType: "forge-subagent-completion", details: f.sent[0]!.message.details });
+	assert.deepEqual(f.ids(batchId), []);
+	assert.equal(f.status("t-busy").delivered, true);
+	const history = f.state.branch;
+	f.state.leaf = "sibling";
+	f.state.branch = [{ id: "launch" }, { id: "sibling" }];
+	assert.deepEqual(f.ids(batchId), ["t-busy"], "sibling shares launch but has no report");
+	assert.equal(f.status("t-busy").delivered, undefined);
+	await assert.rejects(f.launch("t-next"), /limit reached/);
+	f.state.branch = history;
+	f.state.leaf = "yes";
+	await f.launch("t-next");
 });
 
 test("capacity reclaims collected first, then delivered reports with recorded usage only", async (t) => {

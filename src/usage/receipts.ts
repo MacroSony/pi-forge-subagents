@@ -133,6 +133,10 @@ function runsOf(message: Record<string, any>): ForgeSubagentUsageReceipt[] {
 export function getSubagentUsageReceipts(entries: readonly unknown[]): ForgeSubagentUsageReceipt[] {
 	const runs: ForgeSubagentUsageReceipt[] = [];
 	for (const entry of entries) {
+		if (record(entry) && entry.type === "custom_message" && entry.customType === "forge-subagent-completion" && record(entry.details) && entry.details[KEY] !== undefined) {
+			runs.push(...envelopeOf(entry.details[KEY]));
+			continue;
+		}
 		if (!record(entry) || entry.type !== "message" || !record(entry.message) || entry.message.role !== "toolResult") continue;
 		if (record(entry.message.details) && entry.message.details.forgeSubagentUsageError) throw new Error("Incomplete Forge subagent receipt accounting in recorded session");
 		runs.push(...runsOf(entry.message));
