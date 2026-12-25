@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking for scripts:** `forge_subagent`, `forge_subagent_task` and `forge_subagent_profiles` now declare structured output. Codemode scripts that used to receive a text string receive an object; replace string parsing with field access. The model-facing result of a direct call is still text. Hosts without `outputSchema` support (before Pi 0.99) keep the text and `details`.
+- `forge_subagent` accepts `tasks` (1–32) to launch a background batch in one call, with shared defaults, per-item overrides and a `batchId`. Every item keeps the normal permission checks and approval, and one failed item does not stop the others. There is no queue or retry. Single runs and items also accept a `title`.
+- `forge_subagent_task` adds `inbox`, which lists running and uncollected tasks, and `result` accepts `ids` or `batchId` to collect several finished tasks at once. Usage is still credited once per task.
+- Background runs accept `delivery`: `silent`, `notify` (default), `report` or `batch`. All but `silent` need the human `notifyOnComplete` opt-in. `report` puts the child's complete, size-limited output into the parent conversation as untrusted data and also needs the new human setting `allowReportDelivery` (default off); otherwise it sends the ID/status notice.
+- `forge_subagent_profiles` returns shorter text by default; `verbose: true` restores full descriptions, setting sources and permission notes.
+
 ## 0.5.7 - 2026-12-12
 
 - On Pi 1.8 and later, record each subagent run's native usage with `pi.appendUsage()` as a `usage` session entry under the child's own provider/model (`kind: "subagent"`, note `forge_subagent <profile>`). `/session` now lists subagent cost per model instead of lumping it into "Tools/summaries". The tool result no longer carries top-level `usage` on these hosts (it says `details.nativeUsage: "session-entry"`), so Pi still counts each run once. Older hosts, and hosts that reject the entry, keep the tool-result usage path unchanged. Forge nested receipts (`forgeNestedUsage`, `/forge-agent usage`) are unchanged.

@@ -98,9 +98,9 @@ by default; `FORGE_EXPECT_LEGACY_RUNTIME=1` is only for an explicit legacy probe
 
 ## Surfaces
 
-- `forge_subagent_profiles`: model-callable, no-egress discovery of enabled profiles.
-- `forge_subagent`: model-callable foreground/background delegation with approval or trusted unattended configuration.
-- `forge_subagent_task`: status/result/cancel, metadata-only contexts listing, and retained-context release.
+- `forge_subagent_profiles`: model-callable, no-egress discovery of enabled profiles; short text by default, `verbose: true` for more.
+- `forge_subagent`: model-callable foreground/background delegation, single or batch, with approval or trusted unattended configuration.
+- `forge_subagent_task`: status/inbox/result/cancel, metadata-only contexts listing, and retained-context release.
 - `/forge subagent help|list|backends|config|plan|run|status|result|cancel|contexts|release`: canonical human command lane
   contributed directly to `/forge` for profile discovery, dry planning, approved execution (foreground or background),
   background task management, and child continuation lifecycle.
@@ -295,7 +295,7 @@ timeout. Background model calls also accept
 (they are only sent when the human enabled the opt-in); `true` cannot override
 the human master switch. Foreground calls never notify.
 Use `forge_subagent_task` with `action`
-`status` / `result` / `cancel` and a task `id`, `contexts` for retained-context metadata,
+`status` / `result` / `cancel` and a task `id` (batches: see [below](#batches-inbox-and-structured-results)), `contexts` for retained-context metadata,
 or `release` and a context or finished background-task `id`. These are new tool schemas: install the matching runtime + optional
 artifacts and restart/reload the test host before trying them. Published beta.4
 runtime rejects context retention explicitly rather than pretending to resume.
@@ -328,7 +328,7 @@ remain billable even when cleanup fails.
 ### Background tasks and usage accounting
 
 - **Approval before launch**: Background tasks use the same approval policy as foreground runs. CLI execution always asks; model tools may use explicitly trusted unattended configuration.
-- **Completion notification**: Opt-in (off by default). When the human enables `notifyOnComplete`, eligible background tasks send one notification. A short custom message names completed/failed task IDs and asks the parent to collect results. It is not an assistant result or a user instruction, and does not contain task output or usage.
+- **Completion notification**: Opt-in (off by default). When the human enables `notifyOnComplete`, eligible background tasks send one notification. A short custom message names completed/failed task IDs and asks the parent to collect results. It is not an assistant result or a user instruction, and does not contain usage. It contains task output only for `delivery: "report"` with the separate `allowReportDelivery` opt-in.
 - **Non-claiming inspection**: `/forge subagent result <id>` reads results with `claimUsage=false`. Human inspection never steals token or cost accounting from subsequent model-directed tool collection.
 - **Result ownership**: Model-tool collection uses `forge_subagent_task` (`action: "result"`, `id: <runId>`), is allowed only on the launch branch or its descendant, and credits the Forge receipt once per task. Repeated reads return output without another receipt.
 - **When native usage is credited**: On Pi 1.8+, a background run's native usage is recorded as a usage entry in the parent session as soon as the task ends (completed, failed, cancelled or timed out), whether or not its result is ever collected; collection then attaches no native usage. This covers tasks launched by the model tool and by `/forge subagent run --background`, and foreground `/forge subagent run` records its run the same way. When the parent session shuts down (exit, `/new`, `/resume`, `/reload`), running children are cancelled first and their usage is recorded in that session before it closes; a run that ends after that is not written into another session. On older hosts, native usage is credited only through model tool-result collection, as before, and human-run foreground commands record none. Usage entries are saved with the session file, and Pi creates that file only once the session has a user or assistant message: a session that only ran `/forge subagent run` and was then closed keeps no record. After `/resume` of the same session file, the reopened view can miss entries written during the shutdown drain until the file is opened again; the file itself is complete.
@@ -411,6 +411,8 @@ does not authorize delegation, another model, or external actions.
   permission is suppressed, not replayed when the user returns.
 - Coalesce same-tick completions; no token-by-token/progress steering spam.
   Notification does not collect the task or claim its usage.
+- `delivery` chooses what is sent, within these same limits; see
+  [Delivery](#delivery).
 - Cancel, collection, shutdown and disposal remove pending notifications.
   Pi's public `sendMessage` has no per-message acknowledgement or retraction:
   once submitted, queue processing belongs to Pi. The extension does not clear
@@ -420,6 +422,223 @@ does not authorize delegation, another model, or external actions.
 
 - **Foreground**: Respects the turn abort signal (`ctx.signal` / Ctrl+C / abort).
 - **Background**: Continues running across parent conversation turns; cancel explicitly with `/forge subagent cancel <id>` or let it terminate automatically on parent session shutdown.
+
+## Batches, inbox and structured results
+
+[中文](#批量信箱与结构化结果)
+
+### Batch launch
+
+Pass `tasks` (1–32 items) instead of `task` to launch several background
+children in one call:
+
+```json
+{
+  "profileId": "global:reviewer",
+  "title": "Patch review",
+  "delivery": "batch",
+  "tasks": [
+    { "title": "API", "task": "Review the API changes." },
+    { "title": "Tests", "task": "Review the tests.", "timeoutMs": 600000 }
+  ]
+}
+```
+
+- The top-level `profileId` is required. Other top-level fields are shared
+  defaults; an item can override `profileId`, `model`, `thinkingLevel`,
+  `timeoutMs`, `cwd` and `keepContext`. `title` at the top names the batch.
+- `continueId` goes on items only. Such an item ignores the shared model,
+  thinking, timeout and cwd; two items cannot continue the same child.
+- A batch always runs in the background; `background: false` is an error.
+- Each item gets the same checks and approval as a single run. Interactive
+  approvals appear one at a time, in order. A rejected or failed item does not
+  stop the others, so check every row's `status`.
+- There is no queue or retry. A parent session holds at most 32 background
+  tasks, including finished ones not yet collected; launches over that fail.
+
+### Inbox and collection
+
+`forge_subagent_task`:
+
+| Call | Effect |
+| --- | --- |
+| `action: "inbox"`, optional `batchId` | List running and finished-but-uncollected tasks. Read-only. |
+| `action: "result"`, `id` | Collect one task. |
+| `action: "result"`, `ids` | Collect 1–32 unique tasks. An unreadable ID becomes an `unavailable` row; the others are still collected. |
+| `action: "result"`, `batchId` | Collect the batch's finished, uncollected tasks. Running ones are listed in `pending`. |
+
+Give exactly one of `id`, `ids` or `batchId`. Running tasks are never collected.
+Inbox and collection work only on the launch branch or its descendants. Usage
+is credited once, however a task is collected. `cancel` takes one task `id`.
+
+### Delivery
+
+`delivery` applies to background runs. Everything except `silent` needs the
+human `notifyOnComplete` setting (default off).
+
+| Value | Message to the parent |
+| --- | --- |
+| `silent` | None. |
+| `notify` (default) | Task ID and status. |
+| `report` | The child's complete output, if `allowReportDelivery` is also on; otherwise same as `notify`. |
+| `batch` (`tasks` only) | One notice with IDs and statuses after the whole batch has finished. |
+
+```json
+{ "notifyOnComplete": true, "allowReportDelivery": true }
+```
+
+- Both settings are human opt-ins in `subagents.json` or the Web settings pages,
+  checked at launch and again at delivery. `notifyOnComplete: false` on a call
+  always wins over `delivery`. Cancelled tasks send nothing.
+- Any message can start a model request when the parent is idle.
+- A report is marked as untrusted data, not instructions. Reports are never cut:
+  output over 8,000 encoded characters, output that would take one message over
+  24,000, and partial, empty or failed results fall back to the ID/status notice.
+- `delivered: true` means Pi accepted the message, not that the output was read,
+  checked or collected. If usage was also recorded when the task ended
+  (Pi 1.8+), the task leaves the inbox and `batchId` collection, and may be
+  evicted when space is needed; until then `result` with its `id` still works.
+  Otherwise it stays listed until collected.
+
+### Structured results for scripts
+
+**Breaking for scripts:** codemode scripts used to receive a text string from
+these three tools. They now receive an object, so string handling such as
+`result.includes(...)` or a regex for the task ID must change to field access.
+The text the model sees in direct calls is still text.
+
+```js
+// Launch; returns without waiting for the children
+const batch = await tools.forge_subagent({ profileId: "global:reviewer", tasks });
+text({ batchId: batch.batchId, notLaunched: batch.tasks.filter((t) => !t.id) });
+
+// In a later script, with the batchId from above
+const got = await tools.forge_subagent_task({ action: "result", batchId });
+for (const t of got.tasks) text(t.output ?? t.error ?? t.status);
+if (got.pending) text({ pending: got.pending });
+```
+
+| Tool | Object |
+| --- | --- |
+| `forge_subagent`, one task | `{ status, profileId, id?, output?, partial?, error?, continuationId?, warnings?, … }`; `id` only for a background launch |
+| `forge_subagent`, `tasks` | `{ batchId, tasks: [{ status, profileId, id?, title?, error?, … }] }`; launch state in input order, no output |
+| `forge_subagent_task` | `{ action, tasks: [{ id, status, collected, output?, error?, … }], batchId?, pending?, contexts?, released?, status?, error? }`; top-level `status: "failed"` means the whole call failed |
+| `forge_subagent_profiles` | `{ status, approvalMode, approvalUiAvailable, invocationToolAvailable, defaults?, configWarnings, profiles }`; complete regardless of `verbose` |
+
+A failed run usually returns `status` and `error` rather than throwing; invalid
+argument combinations for `forge_subagent` throw.
+
+### Older hosts and lifetime
+
+- Structured results need a host that supports tool `outputSchema` (Pi 0.99+).
+  Older hosts ignore it and keep the text and `details`.
+- Before Pi 1.8, usage is credited only on collection, so a delivered report
+  still needs one `result` call.
+- Batches add no permission: project trust, enabled profiles, approval, model
+  override and working-directory rules apply to every item.
+- Batch and task IDs and uncollected output live in memory only. Exit, `/new`,
+  `/resume` and `/reload` cancel running tasks and discard them. Aborting the
+  launching call does not cancel tasks already launched.
+
+## 批量、信箱与结构化结果
+
+[English](#batches-inbox-and-structured-results)
+
+### 批量启动
+
+用 `tasks`（1–32 项）代替 `task`，一次启动多个后台子代理：
+
+```json
+{
+  "profileId": "global:reviewer",
+  "title": "补丁审查",
+  "delivery": "batch",
+  "tasks": [
+    { "title": "API", "task": "审查 API 改动。" },
+    { "title": "测试", "task": "审查测试。", "timeoutMs": 600000 }
+  ]
+}
+```
+
+- 顶层 `profileId` 必填。其他顶层字段是共用默认值；每项可覆盖 `profileId`、
+  `model`、`thinkingLevel`、`timeoutMs`、`cwd` 和 `keepContext`。顶层 `title` 是整批的名称。
+- `continueId` 只能写在单项里。这样的项不使用共用的模型、思考等级、超时和目录；
+  两项不能续接同一个子代理。
+- 批量任务总在后台运行；传 `background: false` 会报错。
+- 每项的检查和审批与单次运行相同。交互审批按顺序逐个弹出。某项被拒或失败不影响其他项，
+  所以要逐行检查 `status`。
+- 不排队，也不重试。一个父会话最多保留 32 个后台任务，已完成但未领取的也算在内；超出的启动会失败。
+
+### 信箱与领取
+
+`forge_subagent_task`：
+
+| 调用 | 作用 |
+| --- | --- |
+| `action: "inbox"`，可加 `batchId` | 列出运行中和已完成未领取的任务，只读。 |
+| `action: "result"`，`id` | 领取一个任务。 |
+| `action: "result"`，`ids` | 领取 1–32 个不重复的任务。读不到的 ID 返回 `unavailable` 行，其他照常领取。 |
+| `action: "result"`，`batchId` | 领取该批中已完成、未领取的任务，运行中的列在 `pending`。 |
+
+`id`、`ids`、`batchId` 必须且只能给一个。运行中的任务不会被领取。信箱和领取只在启动时的分支或其后代上可用。
+无论怎样领取，用量只计一次。`cancel` 每次接受一个任务 `id`。
+
+### 自动回报
+
+`delivery` 用于后台运行。除 `silent` 外，都需要用户开启 `notifyOnComplete`（默认关闭）。
+
+| 值 | 发给父会话的消息 |
+| --- | --- |
+| `silent` | 不发。 |
+| `notify`（默认） | 任务 ID 和状态。 |
+| `report` | 同时开启 `allowReportDelivery` 时发送子代理的完整输出，否则与 `notify` 相同。 |
+| `batch`（仅限 `tasks`） | 整批结束后发一条通知，含各任务 ID 和状态。 |
+
+```json
+{ "notifyOnComplete": true, "allowReportDelivery": true }
+```
+
+- 两个开关都由用户在 `subagents.json` 或 Web 设置页中开启，启动时和发送时各检查一次。
+  调用中的 `notifyOnComplete: false` 始终优先于 `delivery`。已取消的任务不发消息。
+- 父会话空闲时，任何一条消息都可能触发一次模型请求。
+- 报告会标明是不可信数据，不是指令。报告不会被截断：编码后超过 8,000 字符、会使单条消息超过
+  24,000 字符，或结果不完整、为空、失败时，改发 ID 和状态通知。
+- `delivered: true` 只表示 Pi 接受了消息，不表示输出已被阅读、核实或领取。如果任务结束时用量也已记录
+  （Pi 1.8+），该任务会从信箱和 `batchId` 领取中移除，空间不足时可能被清理；清理前仍可用 `id` 调用
+  `result` 读取。否则它会一直列出，直到被领取。
+
+### 脚本拿到的结构化结果
+
+**脚本需要修改：** codemode 脚本以前从这三个工具拿到的是文本字符串，升级后拿到的是对象。
+`result.includes(...)`、用正则提取任务 ID 等字符串处理都要改成读取字段。模型直接调用时看到的仍是文本。
+
+```js
+// 启动；不等子代理完成就返回
+const batch = await tools.forge_subagent({ profileId: "global:reviewer", tasks });
+text({ batchId: batch.batchId, notLaunched: batch.tasks.filter((t) => !t.id) });
+
+// 在之后的脚本中，使用上面得到的 batchId
+const got = await tools.forge_subagent_task({ action: "result", batchId });
+for (const t of got.tasks) text(t.output ?? t.error ?? t.status);
+if (got.pending) text({ pending: got.pending });
+```
+
+| 工具 | 对象 |
+| --- | --- |
+| `forge_subagent` 单任务 | `{ status, profileId, id?, output?, partial?, error?, continuationId?, warnings?, … }`；只有后台启动才有 `id` |
+| `forge_subagent` 传 `tasks` | `{ batchId, tasks: [{ status, profileId, id?, title?, error?, … }] }`；按输入顺序给出启动状态，不含输出 |
+| `forge_subagent_task` | `{ action, tasks: [{ id, status, collected, output?, error?, … }], batchId?, pending?, contexts?, released?, status?, error? }`；顶层 `status: "failed"` 表示整个调用失败 |
+| `forge_subagent_profiles` | `{ status, approvalMode, approvalUiAvailable, invocationToolAvailable, defaults?, configWarnings, profiles }`；内容始终完整，与 `verbose` 无关 |
+
+运行失败通常返回 `status` 和 `error`，不抛异常；`forge_subagent` 的参数组合无效时会抛异常。
+
+### 旧宿主与生命周期
+
+- 结构化结果需要宿主支持工具 `outputSchema`（Pi 0.99+）。更旧的宿主会忽略它，仍使用文本和 `details`。
+- Pi 1.8 之前，用量只在领取时计入，所以已回报的任务仍需调用一次 `result`。
+- 批量不增加任何权限：项目信任、已启用的 profile、审批、模型覆盖和工作目录规则对每一项都生效。
+- 批次 ID、任务 ID 和未领取的输出只保存在内存中。退出、`/new`、`/resume` 和 `/reload` 会取消运行中的任务并丢弃这些内容。
+  中止启动调用不会取消已经启动的任务。
 
 ## Development
 
